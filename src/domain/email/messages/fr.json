@@ -1,0 +1,53 @@
+{
+  "orderConfirmed": {
+    "subject": "Votre commande ODYSSEY est confirmée",
+    "line1": "Merci pour votre commande.",
+    "orderNumber": "Numéro de commande : {orderNumber}",
+    "line2": "Nous préparons votre histoire.",
+    "access": "Accès bibliothèque : {accessUrl}",
+    "line3": "Vous pourrez y retrouver vos PDFs à tout moment."
+  },
+  "generationStarted": {
+    "subject": "Votre livre est en création",
+    "line1": "La création de votre histoire a commencé.",
+    "orderNumber": "Numéro de commande : {orderNumber}",
+    "access": "Accès bibliothèque : {accessUrl}"
+  },
+  "generationReady": {
+    "subject": "Votre livre ODYSSEY est prêt",
+    "line1": "Vos PDFs sont prêts.",
+    "orderNumber": "Numéro de commande : {orderNumber}",
+    "access": "Accès bibliothèque : {accessUrl}",
+    "line2": "Vous pouvez retélécharger sans limite."
+  },
+  "printStatusUpdate": {
+    "subject": "Mise à jour de votre impression",
+    "line1": "Votre commande imprimée est en cours de traitement.",
+    "orderNumber": "Numéro de commande : {orderNumber}",
+    "line2": "Nous vous tiendrons informé dès que possible."
+  },
+  "passwordReset": {
+    "subject": "Réinitialiser votre accès ODYSSEY",
+    "line1": "Utilisez ce code pour vous connecter : {token}",
+    "line2": "Ce code expire dans {expiresMinutes} minutes.",
+    "line3": "Si vous n’êtes pas à l’origine de cette demande, ignorez cet email."
+  },
+  "accountDeleted": {
+    "subject": "Votre compte a été supprimé",
+    "line1": "Votre demande de suppression a bien été prise en compte.",
+    "line2": "Si vous avez une question, contactez-nous : {supportEmail}"
+  },
+  "supportTicketAck": {
+    "subject": "Nous avons bien reçu votre message",
+    "line1": "Merci de nous avoir contactés.",
+    "orderNumber": "Numéro de commande : {orderNumber}",
+    "line2": "Nous vous répondrons dès que possible."
+  },
+  "pdfReady": {
+    "subject": "Votre livre est prêt ✨",
+    "line1": "Merci pour votre commande. Votre livre est prêt.",
+    "orderNumber": "Numéro de commande : {orderNumber}",
+    "access": "Accès bibliothèque : {accessUrl}",
+    "line2": "Vous pouvez retélécharger vos PDFs à tout moment."
+  }
+}

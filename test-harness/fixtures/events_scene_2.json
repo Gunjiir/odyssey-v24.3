@@ -1,0 +1,4 @@
+[
+  { "scene_id": "scene_2", "event_type": "choose_style", "payload": { "style_graphique_id": "watercolor" } },
+  { "scene_id": "scene_2", "event_type": "choose_companion", "payload": { "compagnon_id": "owl" } }
+]

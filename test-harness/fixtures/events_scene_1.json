@@ -1,0 +1,4 @@
+[
+  { "scene_id": "scene_1", "event_type": "choose_posture", "payload": { "avatar_posture": "small" } },
+  { "scene_id": "scene_1", "event_type": "choose_aura", "payload": { "aura_color": "blue" } }
+]

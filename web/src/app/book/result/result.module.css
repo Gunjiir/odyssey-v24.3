@@ -1,0 +1,56 @@
+.page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.card {
+  width: min(520px, 92vw);
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 28px;
+  padding: 32px;
+  display: grid;
+  gap: 16px;
+  text-align: center;
+  box-shadow: 0 30px 60px rgba(19, 47, 76, 0.15);
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.owner {
+  color: rgba(29, 38, 44, 0.65);
+  font-weight: 600;
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  justify-content: center;
+  padding: 12px 16px;
+  border-radius: 999px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.primary {
+  background: var(--odyssey-accent);
+  color: #2b1b0a;
+}
+
+.secondary {
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(29, 38, 44, 0.15);
+  color: var(--odyssey-ink);
+}
+
+.printBlock {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(29, 38, 44, 0.1);
+  color: rgba(29, 38, 44, 0.7);
+}

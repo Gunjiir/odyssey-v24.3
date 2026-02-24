@@ -1,0 +1,90 @@
+.page {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 32px;
+  align-items: center;
+  padding: 8vh clamp(20px, 6vw, 80px);
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 540px;
+}
+
+.hero h1 {
+  font-family: var(--font-display);
+  font-size: clamp(2.4rem, 3vw, 3.6rem);
+  color: var(--odyssey-ink);
+}
+
+.hero p {
+  color: rgba(29, 38, 44, 0.75);
+  font-size: 1.1rem;
+  line-height: 1.6;
+}
+
+.actions {
+  margin-top: 8px;
+  max-width: 320px;
+  display: grid;
+  gap: 12px;
+}
+
+.secondary {
+  width: 100%;
+  border-radius: 999px;
+  border: 1px solid rgba(29, 38, 44, 0.2);
+  padding: 12px 16px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.8);
+  cursor: pointer;
+  transition: transform 0.2s ease;
+}
+
+.secondary:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.mentions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 600;
+  color: rgba(29, 38, 44, 0.7);
+  margin-top: auto;
+}
+
+.scene {
+  position: relative;
+  min-height: 360px;
+}
+
+.orb {
+  width: min(320px, 70vw);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #ffffff, rgba(255, 236, 210, 0.5) 60%, transparent 70%);
+  box-shadow: 0 40px 80px rgba(255, 184, 77, 0.35);
+  margin: auto;
+}
+
+.trail {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.2), rgba(255, 221, 175, 0.1));
+  filter: blur(8px);
+  border-radius: 40px;
+}
+
+@media (max-width: 720px) {
+  .page {
+    grid-template-columns: 1fr;
+  }
+  .scene {
+    min-height: 220px;
+  }
+}

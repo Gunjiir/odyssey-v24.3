@@ -1,0 +1,53 @@
+{
+  "orderConfirmed": {
+    "subject": "Tu pedido ODYSSEY está confirmado",
+    "line1": "Gracias por tu pedido.",
+    "orderNumber": "Número de pedido: {orderNumber}",
+    "line2": "Estamos preparando tu historia.",
+    "access": "Acceso a tu biblioteca: {accessUrl}",
+    "line3": "Puedes volver a descargar tus PDFs en cualquier momento."
+  },
+  "generationStarted": {
+    "subject": "Tu libro está en creación",
+    "line1": "La creación de tu historia ha comenzado.",
+    "orderNumber": "Número de pedido: {orderNumber}",
+    "access": "Acceso a tu biblioteca: {accessUrl}"
+  },
+  "generationReady": {
+    "subject": "Tu libro ODYSSEY está listo",
+    "line1": "Tus PDFs están listos.",
+    "orderNumber": "Número de pedido: {orderNumber}",
+    "access": "Acceso a tu biblioteca: {accessUrl}",
+    "line2": "Puedes volver a descargar sin límite."
+  },
+  "printStatusUpdate": {
+    "subject": "Actualización de tu pedido impreso",
+    "line1": "Tu pedido impreso está en proceso.",
+    "orderNumber": "Número de pedido: {orderNumber}",
+    "line2": "Te mantendremos informado lo antes posible."
+  },
+  "passwordReset": {
+    "subject": "Restablecer tu acceso ODYSSEY",
+    "line1": "Usa este código para iniciar sesión: {token}",
+    "line2": "Este código caduca en {expiresMinutes} minutos.",
+    "line3": "Si no solicitaste esto, ignora este correo."
+  },
+  "accountDeleted": {
+    "subject": "Tu cuenta ha sido eliminada",
+    "line1": "Tu solicitud de eliminación ha sido procesada.",
+    "line2": "Si tienes una pregunta, contáctanos: {supportEmail}"
+  },
+  "supportTicketAck": {
+    "subject": "Hemos recibido tu mensaje",
+    "line1": "Gracias por contactarnos.",
+    "orderNumber": "Número de pedido: {orderNumber}",
+    "line2": "Te responderemos lo antes posible."
+  },
+  "pdfReady": {
+    "subject": "Tu libro está listo ✨",
+    "line1": "Gracias por tu pedido. Tu libro está listo.",
+    "orderNumber": "Número de pedido: {orderNumber}",
+    "access": "Acceso a tu biblioteca: {accessUrl}",
+    "line2": "Puedes volver a descargar tus PDFs en cualquier momento."
+  }
+}

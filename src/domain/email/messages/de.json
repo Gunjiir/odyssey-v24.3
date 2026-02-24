@@ -1,0 +1,53 @@
+{
+  "orderConfirmed": {
+    "subject": "Ihre ODYSSEY-Bestellung ist bestätigt",
+    "line1": "Vielen Dank für Ihre Bestellung.",
+    "orderNumber": "Bestellnummer: {orderNumber}",
+    "line2": "Wir bereiten Ihre Geschichte vor.",
+    "access": "Bibliothekszugang: {accessUrl}",
+    "line3": "Sie können Ihre PDFs jederzeit erneut herunterladen."
+  },
+  "generationStarted": {
+    "subject": "Ihr Buch wird erstellt",
+    "line1": "Die Erstellung Ihrer Geschichte hat begonnen.",
+    "orderNumber": "Bestellnummer: {orderNumber}",
+    "access": "Bibliothekszugang: {accessUrl}"
+  },
+  "generationReady": {
+    "subject": "Ihr ODYSSEY-Buch ist bereit",
+    "line1": "Ihre PDFs sind bereit.",
+    "orderNumber": "Bestellnummer: {orderNumber}",
+    "access": "Bibliothekszugang: {accessUrl}",
+    "line2": "Sie können ohne Einschränkung erneut herunterladen."
+  },
+  "printStatusUpdate": {
+    "subject": "Update zu Ihrer Druckbestellung",
+    "line1": "Ihre gedruckte Bestellung wird bearbeitet.",
+    "orderNumber": "Bestellnummer: {orderNumber}",
+    "line2": "Wir informieren Sie so bald wie möglich."
+  },
+  "passwordReset": {
+    "subject": "ODYSSEY-Zugang zurücksetzen",
+    "line1": "Verwenden Sie diesen Code zum Einloggen: {token}",
+    "line2": "Dieser Code läuft in {expiresMinutes} Minuten ab.",
+    "line3": "Wenn Sie dies nicht angefordert haben, ignorieren Sie diese E-Mail."
+  },
+  "accountDeleted": {
+    "subject": "Ihr Konto wurde gelöscht",
+    "line1": "Ihre Löschanfrage wurde bearbeitet.",
+    "line2": "Bei Fragen kontaktieren Sie uns: {supportEmail}"
+  },
+  "supportTicketAck": {
+    "subject": "Wir haben Ihre Nachricht erhalten",
+    "line1": "Vielen Dank für Ihre Nachricht.",
+    "orderNumber": "Bestellnummer: {orderNumber}",
+    "line2": "Wir antworten so bald wie möglich."
+  },
+  "pdfReady": {
+    "subject": "Ihr Buch ist bereit ✨",
+    "line1": "Vielen Dank für Ihre Bestellung. Ihr Buch ist bereit.",
+    "orderNumber": "Bestellnummer: {orderNumber}",
+    "access": "Bibliothekszugang: {accessUrl}",
+    "line2": "Sie können Ihre PDFs jederzeit erneut herunterladen."
+  }
+}

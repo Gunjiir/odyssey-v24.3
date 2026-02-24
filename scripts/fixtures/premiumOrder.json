@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "productType": "BOOK",
+  "form": {
+    "childName": "Lina",
+    "childAge": 10,
+    "childGender": "neutral",
+    "avatar": {
+      "hairStyle": "short",
+      "hairColor": "brown",
+      "eyeColor": "hazel",
+      "skinTone": "medium",
+      "glasses": "none",
+      "hearingAid": "none",
+      "mobility": "none",
+      "signatureMark": "freckles"
+    },
+    "agingMode": "HEROIQUE",
+    "uploads": { "childPhoto": { "mode": "none" } },
+    "identity": { "likenessTarget": "standard", "consentConfirmed": false },
+    "comfortObject": { "type": "teddy", "name": "Mallow" },
+    "pet": { "type": "cat", "name": "Nova" },
+    "parentName": "Alex",
+    "refugePhrase": { "presetId": "preset_2" },
+    "inclusion": {
+      "theme": "none",
+      "emotionalProfileId": "explorer_energetic",
+      "companionNamePreset": "Lumi",
+      "magicalTool": "calm_compass",
+      "inclusionPower": "calming_light"
+    },
+    "universe": "FOREST",
+    "narrativeArchetype": "tiny_explorer",
+    "passions": ["music", "puzzles"],
+    "fearToSolve": "new_places",
+    "auraColor": "blue",
+    "magicSymbol": "spiral_star",
+    "finalBadge": "star_friend",
+    "visualStyleId": "watercolor_soft",
+    "colorPalette": "soft_pastel",
+    "languages": { "primary": "en" },
+    "season": { "seasonId": "NOEL" },
+    "volumeNumber": 1,
+    "dashboard": { "enabled": true, "qrPlacement": "end" },
+    "totalPages": 24,
+    "climaxPagesCount": 2,
+    "safety": {
+      "pegiLevel": 7,
+      "contentFilterStrict": true,
+      "hallucinationGuard": true
+    }
+  }
+}

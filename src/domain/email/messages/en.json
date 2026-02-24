@@ -1,0 +1,53 @@
+{
+  "orderConfirmed": {
+    "subject": "Your ODYSSEY order is confirmed",
+    "line1": "Thanks for your order.",
+    "orderNumber": "Order number: {orderNumber}",
+    "line2": "We are preparing your story.",
+    "access": "Library access: {accessUrl}",
+    "line3": "You can re-download your PDFs anytime."
+  },
+  "generationStarted": {
+    "subject": "Your book is in creation",
+    "line1": "Your story is now being created.",
+    "orderNumber": "Order number: {orderNumber}",
+    "access": "Library access: {accessUrl}"
+  },
+  "generationReady": {
+    "subject": "Your ODYSSEY book is ready",
+    "line1": "Your PDFs are ready.",
+    "orderNumber": "Order number: {orderNumber}",
+    "access": "Library access: {accessUrl}",
+    "line2": "You can re-download without limits."
+  },
+  "printStatusUpdate": {
+    "subject": "Your print order update",
+    "line1": "Your printed order is being processed.",
+    "orderNumber": "Order number: {orderNumber}",
+    "line2": "We will keep you informed as soon as possible."
+  },
+  "passwordReset": {
+    "subject": "Reset your ODYSSEY access",
+    "line1": "Use this code to sign in: {token}",
+    "line2": "This code expires in {expiresMinutes} minutes.",
+    "line3": "If you did not request this, please ignore this email."
+  },
+  "accountDeleted": {
+    "subject": "Your account has been deleted",
+    "line1": "Your deletion request has been processed.",
+    "line2": "If you have a question, contact us: {supportEmail}"
+  },
+  "supportTicketAck": {
+    "subject": "We received your message",
+    "line1": "Thank you for contacting us.",
+    "orderNumber": "Order number: {orderNumber}",
+    "line2": "We will reply as soon as possible."
+  },
+  "pdfReady": {
+    "subject": "Your book is ready ✨",
+    "line1": "Thanks for your order. Your book is ready.",
+    "orderNumber": "Order number: {orderNumber}",
+    "access": "Library access: {accessUrl}",
+    "line2": "You can re-download your PDFs anytime."
+  }
+}

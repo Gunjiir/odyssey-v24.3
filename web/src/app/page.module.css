@@ -1,0 +1,59 @@
+.page {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2rem;
+  padding: 4rem 1.5rem;
+  position: relative;
+  overflow: hidden;
+}
+
+.hero {
+  max-width: 640px;
+}
+
+.actions {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.secondary {
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 999px;
+  padding: 0.75rem 1.5rem;
+}
+
+.mentions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+  font-size: 0.9rem;
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.scene {
+  position: absolute;
+  right: 8%;
+  top: 15%;
+  width: 280px;
+  height: 280px;
+  pointer-events: none;
+}
+
+.orb {
+  width: 140px;
+  height: 140px;
+  border-radius: 999px;
+  background: rgba(36, 59, 107, 0.12);
+  margin: auto;
+}
+
+.trail {
+  width: 180px;
+  height: 180px;
+  border-radius: 999px;
+  border: 1px dashed rgba(36, 59, 107, 0.2);
+  margin: 1.5rem auto 0;
+}

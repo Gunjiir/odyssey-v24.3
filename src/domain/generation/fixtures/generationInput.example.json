@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "child": {
+    "name": "Lina",
+    "age": 7,
+    "gender": "F",
+    "avatarDescription": "curly hair, brown eyes"
+  },
+  "aging": { "mode": "ACTION" },
+  "anchors": {
+    "comfortObject": { "name": "Mimi", "type": "teddy" },
+    "pet": { "name": "Moka", "type": "cat" },
+    "parent": { "name": "Sam", "phraseRefuge": "Je suis la pour toi" }
+  },
+  "inclusion": {
+    "companionName": "Orel",
+    "theme": "friendship",
+    "magicalTool": "light_lantern",
+    "power": "calm_voice"
+  },
+  "narrative": { "universeCategory": "FOREST", "archetype": "tiny_explorer" },
+  "passions": { "p1": "music", "p2": "nature" },
+  "fear": { "toSolve": "darkness" },
+  "symbolism": {
+    "auraColor": "blue",
+    "magicSymbol": "spiral_star",
+    "finalBadge": "brave_heart"
+  },
+  "visual": {
+    "style": "watercolor_soft",
+    "colorPalette": "soft_pastel",
+    "consistencyRef": "ref-hero-lina"
+  },
+  "languages": { "primary": "fr", "secondary": null },
+  "book": { "totalPages": 24, "climaxPagesCount": 3 },
+  "story": { "totalPages": 24 },
+  "workbook": { "totalPages": 50 },
+  "safety": { "pegiLevel": 3, "contentFilterStrict": true, "hallucinationGuard": true }
+}

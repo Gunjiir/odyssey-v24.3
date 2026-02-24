@@ -1,0 +1,5 @@
+[
+  { "scene_id": "scene_4", "event_type": "choose_world", "payload": { "univers_id": "forest" } },
+  { "scene_id": "scene_4", "event_type": "choose_blason", "payload": { "blason_symbol": "star" } },
+  { "scene_id": "scene_4", "event_type": "completion", "payload": { "done": true } }
+]

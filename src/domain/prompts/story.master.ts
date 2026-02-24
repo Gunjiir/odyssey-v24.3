@@ -1,0 +1,4 @@
+export {
+  PROMPT_VERSION as STORY_MASTER_PROMPT_VERSION,
+  TEMPLATE as STORY_MASTER_PROMPT_TEMPLATE
+} from "./v1/text.master.v1_2.js";

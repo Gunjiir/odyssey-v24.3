@@ -1,0 +1,89 @@
+.page {
+  padding: 8vh clamp(20px, 8vw, 120px) 12vh;
+  display: grid;
+  gap: 32px;
+}
+
+.header {
+  max-width: 720px;
+}
+
+.form {
+  display: grid;
+  gap: 28px;
+}
+
+.section {
+  background: rgba(255, 255, 255, 0.75);
+  border-radius: 18px;
+  padding: 20px;
+  border: 1px solid rgba(27, 27, 27, 0.08);
+  display: grid;
+  gap: 12px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.full {
+  width: 100%;
+}
+
+.form label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.helper {
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: rgba(27, 27, 27, 0.6);
+}
+
+.hint {
+  font-weight: 500;
+  font-size: 0.85rem;
+  color: rgba(27, 27, 27, 0.7);
+}
+
+.form input,
+.form select {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(27, 27, 27, 0.15);
+  font-size: 1rem;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.primaryCta {
+  width: fit-content;
+  padding: 12px 26px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-ink);
+  border: none;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.card {
+  background: rgba(255, 255, 255, 0.8);
+  border-radius: 16px;
+  padding: 24px;
+  border: 1px solid rgba(27, 27, 27, 0.08);
+}
+
+.error {
+  color: #9a2c2c;
+  font-weight: 600;
+}

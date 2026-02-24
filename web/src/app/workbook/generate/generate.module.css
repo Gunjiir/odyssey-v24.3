@@ -1,0 +1,66 @@
+.page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.card {
+  width: min(520px, 92vw);
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 28px;
+  padding: 32px;
+  display: grid;
+  gap: 16px;
+  text-align: center;
+  box-shadow: 0 30px 60px rgba(19, 47, 76, 0.15);
+}
+
+.status {
+  font-weight: 600;
+  color: rgba(29, 38, 44, 0.6);
+}
+
+.printBlock {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(29, 38, 44, 0.1);
+  text-align: left;
+}
+
+.printTitle {
+  font-weight: 700;
+}
+
+.printStatus {
+  color: rgba(29, 38, 44, 0.7);
+  margin-bottom: 6px;
+}
+
+.printSteps {
+  margin: 0;
+  padding-left: 16px;
+  color: rgba(29, 38, 44, 0.65);
+  font-size: 14px;
+}
+
+.printSteps li[data-status="done"] {
+  color: #0f766e;
+}
+
+.printSteps li[data-status="active"] {
+  color: #2563eb;
+}
+
+.printSteps li[data-status="failed"] {
+  color: #b91c1c;
+}
+
+.retry {
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: none;
+  background: var(--odyssey-accent);
+  font-weight: 700;
+  cursor: pointer;
+}

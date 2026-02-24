@@ -1,0 +1,11 @@
+[
+  { "scene_id": "scene_1", "event_type": "choose_posture", "payload": { "avatar_posture": "small" } },
+  { "scene_id": "scene_1", "event_type": "choose_aura", "payload": { "aura_color": "blue" } },
+  { "scene_id": "scene_2", "event_type": "choose_style", "payload": { "style_graphique_id": "watercolor" } },
+  { "scene_id": "scene_2", "event_type": "choose_companion", "payload": { "compagnon_id": "owl" } },
+  { "scene_id": "scene_3", "event_type": "choose_object", "payload": { "objet_symbolique_id": "teddy" } },
+  { "scene_id": "scene_3", "event_type": "trial_result", "payload": { "logic_score": 0.7, "focus_score": 0.6, "bravery_style": "investigate", "empathy_score": 0.8, "duration_ms": 42000 } },
+  { "scene_id": "scene_4", "event_type": "choose_world", "payload": { "univers_id": "forest" } },
+  { "scene_id": "scene_4", "event_type": "choose_blason", "payload": { "blason_symbol": "star" } },
+  { "scene_id": "scene_4", "event_type": "completion", "payload": { "done": true } }
+]

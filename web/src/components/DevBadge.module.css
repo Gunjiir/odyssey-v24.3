@@ -1,0 +1,11 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 122, 122, 0.2);
+  color: #a52e2e;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-size: 0.7rem;
+}

@@ -1,0 +1,686 @@
+{
+  "auth": {
+    "error": "Erreur",
+    "login": {
+      "cta": "Continuer",
+      "email": "Email",
+      "password": "Mot de passe",
+      "title": "Connexion"
+    },
+    "register": {
+      "cta": "Créer",
+      "email": "Email",
+      "password": "Mot de passe",
+      "title": "Créer un compte"
+    }
+  },
+  "checkout": {
+    "redirecting": "Redirection vers le paiement…"
+  },
+  "choose": {
+    "cta": "Choisir",
+    "products": [
+      {
+        "hint": "PDF inclus",
+        "label": "Livre personnalisé",
+        "value": "PDF_BOOK"
+      },
+      {
+        "hint": "50 pages d’activités",
+        "label": "Cahier de vacances",
+        "value": "PDF_WORKBOOK"
+      },
+      {
+        "hint": "Impression disponible",
+        "label": "Pack complet",
+        "value": "PACK_PDF"
+      }
+    ],
+    "subtitle": "Le même univers, à vivre différemment.",
+    "title": "Choisissez votre format"
+  },
+  "choosePack": {
+    "hero": {
+      "subtitle": "Eine 24‑seitige personalisierte Geschichte, sorgfältig an Alter und Interessen angepasst.",
+      "title": "Ein Buch, in dem Ihr Kind der Held wird."
+    },
+    "note": "Der angezeigte Preis ist der Endpreis. Keine Liefergebühren.",
+    "sectionTitle": "Wählen Sie Ihr Paket"
+  },
+  "common": {
+    "brand": "ODYSSEY",
+    "footer": {
+      "links": {
+        "cgv": "CGV",
+        "contact": "Contact",
+        "faq": "FAQ",
+        "privacy": "Confidentialité",
+        "refunds": "Remboursements"
+      },
+      "rights": "© Odyssey. Tous droits réservés."
+    },
+    "loading": "Chargement...",
+    "nav": {
+      "choose": "Choisir",
+      "contact": "Contact",
+      "faq": "FAQ",
+      "login": "Connexion",
+      "pricing": "Prix"
+    },
+    "trustStrip": "PDF garantiert · Keine versteckten Gebühren · Sendungsverfolgung",
+    "trustStripShort": "PDF garanti · Téléchargements illimités · Aucun frais caché"
+  },
+  "contact": {
+    "cta": "Nous écrire",
+    "helperEmail": "Vous n’avez pas reçu votre email ? Vérifiez vos spams, puis contactez-nous.",
+    "lead": "Pour nous aider à vous répondre vite, indiquez votre numéro de commande (ex : ODY-000123).",
+    "mailBody": "Bonjour,\n\nNuméro de commande (si disponible) :\nEmail utilisé lors du paiement :\nDescription :\n\nMerci",
+    "mailSubject": "ODYSSEY — Support",
+    "note": "Nous ne facturons jamais de frais à la livraison.",
+    "subtitle": "Nous répondons généralement sous 24 heures ouvrées.",
+    "title": "Une question ?",
+    "form": {
+      "emailLabel": "E-Mail",
+      "emailPlaceholder": "dein@email.com",
+      "messageLabel": "Nachricht",
+      "messagePlaceholder": "Beschreiben Sie Ihre Anfrage?",
+      "orderLabel": "Bestellnummer (optional)",
+      "orderPlaceholder": "z. B. ODY-000123",
+      "orderHint": "Wenn verf?gbar, hilft das bei einer schnelleren Antwort.",
+      "submit": "Senden",
+      "sending": "Wird gesendet?",
+      "success": "Danke! Ihre Nachricht wurde gesendet.",
+      "error": "Ihre Nachricht konnte nicht gesendet werden. Bitte erneut versuchen.",
+      "fallback": "Oder schreiben Sie uns direkt: {email}"
+    }
+  },
+  "dashboard": {
+    "actions": {
+      "deleteAccount": "Mein Konto löschen",
+      "resetPassword": "Mein Passwort zurücksetzen",
+      "support": "Support kontaktieren",
+      "title": "Mein Konto"
+    },
+    "banner": {
+      "subtitle": "Ihre Dateien bleiben jederzeit zugänglich.",
+      "title": "Unbegrenzte Downloads"
+    },
+    "createdAt": "Créée le {date}",
+    "downloads": {
+      "book": "Télécharger le livre (PDF)",
+      "corrections": "Télécharger les corrigés (PDF)",
+      "group": {
+        "book": "Buch PDF",
+        "corrections": "Korrekturen PDF",
+        "workbook": "Arbeitsheft PDF"
+      },
+      "helper": "Vos PDFs restent disponibles dans votre bibliothèque, sans limite.",
+      "missingHelper": "Wir regenerieren Ihre Datei. Kontaktieren Sie uns bei Bedarf.",
+      "preparing": "En cours de préparation…",
+      "printCta": "Druck bestellen",
+      "printHint": "Lieber eine gedruckte Version?",
+      "title": "Téléchargements",
+      "unlimited": "Beliebig herunterladen",
+      "workbook": "Télécharger le cahier (PDF)"
+    },
+    "errorAccess": "Connectez-vous, ou utilisez le lien reçu par email après paiement.",
+    "header": {
+      "subtitle": "Retrouvez vos créations, à tout moment.",
+      "title": "Votre bibliothèque",
+      "trust": "PDF garanti • Aucun frais caché • Téléchargements illimités"
+    },
+    "noAccess": {
+      "body": "Connectez-vous, ou utilisez le lien reçu par email après paiement.",
+      "ctaHome": "Retour à l’accueil",
+      "ctaToken": "J’ai un lien d’accès",
+      "errorInvalid": "Lien invalide ou expiré.",
+      "helperEmail": "Vous n’avez pas reçu l’email ? Vérifiez vos spams. Sinon, <contact>contactez-nous</contact>.",
+      "helperNeed": "Besoin d’aide ? <contact>Contactez-nous</contact>",
+      "labelAccess": "Lien d’accès",
+      "openLibrary": "Ouvrir ma bibliothèque",
+      "placeholderAccess": "Collez ici votre lien (…/claim?token=…)",
+      "title": "Retrouvez votre commande"
+    },
+    "orderLabel": "Commande",
+    "orderLabelNumber": "Commande {orderNumber}",
+    "productLabel": {
+      "book": "Livre",
+      "default": "Création",
+      "pack": "Pack",
+      "workbook": "Cahier"
+    },
+    "seriesLabel": "Série — Tome {current}/6",
+    "seriesNext": {
+      "cta": "Créer le tome suivant",
+      "helper": "Chaque tome reste une histoire indépendante.",
+      "title": "Créer le tome suivant"
+    },
+    "status": {
+      "issue": "À vérifier",
+      "processing": "En cours",
+      "ready": "Prêt"
+    },
+    "trustBox": {
+      "line1": "Ihre Links sind gesichert",
+      "line2": "Unbegrenzte Downloads über Ihr Konto",
+      "title": "Beliebig herunterladen"
+    },
+    "upgrade": {
+      "cta": "Compléter ma commande",
+      "helper": "Vous gardez vos PDFs. L’impression est un ajout, pas un remplacement.",
+      "title": "Compléter votre commande"
+    }
+  },
+  "faq": {
+    "cta": "Nous contacter",
+    "items": [
+      {
+        "a": "Oui. Le prix affiché est le prix final. Il n’y a aucun frais à payer à la livraison.",
+        "q": "Le prix affiché est-il le prix final ?"
+      },
+      {
+        "a": "Vous recevez toujours le PDF depuis votre bibliothèque. Même si l’impression prend plus de temps.",
+        "q": "Quand vais-je recevoir le PDF ?"
+      },
+      {
+        "a": "ODYSSEY crée une histoire cohérente autour du prénom, de l’âge et des centres d’intérêt de votre enfant. Les illustrations sont artistiques — nous ne promettons pas un rendu photoréaliste.",
+        "q": "À quoi ressemble la personnalisation ?"
+      },
+      {
+        "a": "Oui. Le ton, le vocabulaire et les activités sont adaptés à l’âge choisi.",
+        "q": "Est-ce adapté à l’âge de mon enfant ?"
+      },
+      {
+        "a": "Oui. Vos PDFs restent disponibles sans limite depuis votre bibliothèque.",
+        "q": "Puis-je retélécharger mes PDFs plus tard ?"
+      },
+      {
+        "a": "Vérifiez vos spams. Sinon, vous pouvez accéder à votre bibliothèque via le lien reçu après paiement, ou nous contacter.",
+        "q": "Et si je ne reçois pas l’email ?"
+      },
+      {
+        "a": "Oui. Vous pouvez ajouter l’impression ou le cahier depuis votre bibliothèque. Vous gardez vos PDFs.",
+        "q": "Puis-je compléter ma commande plus tard ?"
+      }
+    ],
+    "subtitle": "Les réponses aux questions que vous vous posez certainement.",
+    "title": "Questions fréquentes"
+  },
+  "form": {
+    "actions": {
+      "submit": "Continuer",
+      "submitting": "Préparation..."
+    },
+    "errors": {
+      "notConfigured": "Not configured yet"
+    },
+    "header": {
+      "subtitle": "Remplissez en quelques minutes.",
+      "title": "Informations parent"
+    },
+    "labels": {
+      "age": "Âge*",
+      "childFlow": "Activer le mini-parcours enfant (optionnel)",
+      "childName": "Prénom*",
+      "description": "Description (optionnel)",
+      "gender": "Genre (optionnel)",
+      "volume": "Volume de l’aventure",
+      "volumeHelper": "Chaque tome est une histoire complète. Vous pouvez les lire dans l’ordre ou séparément.",
+      "volumeOptions": {
+        "1": "Tome 1",
+        "2": "Tome 2",
+        "3": "Tome 3",
+        "4": "Tome 4",
+        "5": "Tome 5",
+        "6": "Tome 6"
+      }
+    },
+    "missingSession": {
+      "body": "Retournez à la page d’accueil pour recommencer.",
+      "title": "Session manquante"
+    },
+    "sections": {
+      "child": {
+        "subtitle": "Il sera le héros de l’histoire.",
+        "title": "Enfant"
+      },
+      "fear": {
+        "subtitle": "Une petite peur, racontée avec douceur.",
+        "title": "Peur"
+      },
+      "language": {
+        "options": {
+          "en": "English",
+          "fr": "Français"
+        },
+        "title": "Langue"
+      },
+      "passions": {
+        "placeholder": "Ex: dinosaures, musique",
+        "subtitle": "Max 2, séparées par une virgule.",
+        "title": "Passions"
+      },
+      "photos": {
+        "anchors": "Photos d’ancrage (optionnel)",
+        "child": "Photo enfant (optionnel)",
+        "parent": "Photo parent (optionnel)",
+        "subtitle": "Pour un rendu qui lui ressemble vraiment.",
+        "title": "Photos"
+      },
+      "rituals": {
+        "comfortName": "Doudou (optionnel)",
+        "comfortType": "Type doudou (optionnel)",
+        "parentName": "Parent (optionnel)",
+        "parentPhrase": "Phrase refuge (optionnel)",
+        "petName": "Animal (optionnel)",
+        "petType": "Type animal (optionnel)",
+        "subtitle": "Un mot rassurant, intégré à l’histoire.",
+        "title": "Rituels"
+      },
+      "universe": {
+        "subtitle": "Choisissez ce qui lui fait rêver.",
+        "title": "Univers"
+      }
+    },
+    "seriesHint": "Vous avez déjà créé le Tome 1. Souhaitez-vous continuer la série ?",
+    "validation": {
+      "ageRange": "L’âge doit être entre 3 et 12 ans.",
+      "fearRequired": "La peur est requise.",
+      "nameRequired": "Le prénom est requis.",
+      "passionRequired": "Ajoutez au moins une passion.",
+      "universeRequired": "Choisissez un univers."
+    }
+  },
+  "forms": {
+    "consent": {
+      "photo": "J’ai le droit d’utiliser cette photo pour générer des images."
+    },
+    "photoUpload": {
+      "add": "Ajouter",
+      "altPreview": "Aperçu",
+      "errorFormat": "Formats acceptés: jpg, png, webp.",
+      "errorSize": "Fichier trop lourd (max 5 MB).",
+      "errorUpload": "Upload impossible, réessayez.",
+      "remove": "Supprimer",
+      "replace": "Remplacer",
+      "statusEmpty": "Aucune photo",
+      "statusLoading": "Upload en cours...",
+      "statusReady": "Photo chargée"
+    }
+  },
+  "landing": {
+    "faq": {
+      "items": [
+        {
+          "a": "Ja. Der angezeigte Preis ist der Endpreis.",
+          "q": "Ist der Preis endg?ltig?"
+        },
+        {
+          "a": "Das PDF ist nach der Erstellung in Ihrer Bibliothek verf?gbar.",
+          "q": "Wann erhalte ich das PDF?"
+        },
+        {
+          "a": "Druckzeiten variieren; das PDF bleibt verf?gbar.",
+          "q": "Wie lange dauert der Druck?"
+        },
+        {
+          "a": "Nein. Die Illustrationen sind k?nstlerisch, nicht fotorealistisch.",
+          "q": "Sieht es wie ein Foto aus?"
+        },
+        {
+          "a": "Ja, Ton und Aktivit?ten passen zum gew?hlten Alter.",
+          "q": "Ist es altersgerecht?"
+        },
+        {
+          "a": "Kontaktieren Sie uns, wir helfen gern.",
+          "q": "Hilfe oder R?ckerstattung?"
+        }
+      ],
+      "title": "H?ufige Fragen"
+    },
+    "hero": {
+      "chip1": "Angezeigter Preis = Endpreis",
+      "chip2": "PDF garantiert",
+      "chip3": "Zugang zur Elternbibliothek",
+      "cta": "Das Buch meines Kindes erstellen",
+      "ctaAria": "Das Buch meines Kindes erstellen",
+      "h1": "Ein Buch, in dem Ihr Kind der Held eines echten Abenteuers ist.",
+      "helper": "Gesch?tzte Zeit: ~2 Minuten",
+      "mock": {
+        "b1": "Vollst?ndige Geschichte mit 24 Seiten",
+        "b2": "Sanfte, k?nstlerische Illustrationen",
+        "b3": "Unbegrenztes erneutes Herunterladen",
+        "title": "Ein Blick ins Buch"
+      },
+      "sub": "Sofort-PDF ? Keine versteckten Kosten ? Einmalzahlung"
+    },
+    "how": {
+      "s1": {
+        "body": "PDF oder Druck, wie es passt.",
+        "title": "Formel w?hlen"
+      },
+      "s2": {
+        "body": "Ein paar einfache Fragen gen?gen.",
+        "title": "In 2 Minuten personalisieren"
+      },
+      "s3": {
+        "body": "Eine Zahlung, kein Abo.",
+        "title": "Einmal bezahlen"
+      },
+      "s4": {
+        "body": "Jederzeit herunterladen.",
+        "title": "Bibliothek nutzen"
+      },
+      "title": "So funktioniert es"
+    },
+    "split": {
+      "noPromise": {
+        "items": [
+          "Keine perfekte Foto?hnlichkeit",
+          "Keine Klischees oder Stereotype",
+          "Keine technische Fachsprache"
+        ],
+        "title": "Was wir nicht versprechen"
+      },
+      "personalized": {
+        "items": [
+          "Name, Alter und Interessen",
+          "Universum, Emotionen, Leidenschaften",
+          "Angepasste ?u?ere und innere Herausforderung"
+        ],
+        "title": "Was wir personalisieren"
+      }
+    },
+    "styles": {
+      "desc": {
+        "charcoal_pastel": "Weicher Kontrast mit expressiven Linien.",
+        "ligne_claire": "Saubere Konturen und ausgewogene Farben.",
+        "magical_stained_glass": "Leuchtende Formen und farbiges Licht.",
+        "oil_painting": "Tiefe Farben und malerische Pinselstriche.",
+        "papercut": "Geschichtete Formen mit sp?rbarer Tiefe.",
+        "watercolor_soft": "Leichte Verl?ufe und weiche Texturen."
+      },
+      "labels": {
+        "charcoal_pastel": "Kohle & Pastell",
+        "ligne_claire": "Klare Linie",
+        "magical_stained_glass": "Magisches Buntglas",
+        "oil_painting": "?lgem?lde",
+        "papercut": "Papierschnitt",
+        "watercolor_soft": "Sanfte Aquarelle"
+      },
+      "sub": "W?hlen Sie eine Bildsprache, die zur Geschichte passt.",
+      "title": "Ein Stil, der passt"
+    },
+    "trust": {
+      "cards": {
+        "honest": {
+          "body": "K?nstlerische Illustration, nicht fotorealistisch.",
+          "title": "Ehrliche Personalisierung"
+        },
+        "noFees": {
+          "body": "Der angezeigte Preis ist der Endpreis.",
+          "title": "Keine versteckten Kosten"
+        },
+        "pdf": {
+          "body": "Ihr PDF bleibt in Ihrer Bibliothek verf?gbar.",
+          "title": "Sofortiger PDF-Zugang"
+        }
+      },
+      "title": "Warum Familien Odyssey vertrauen"
+    }
+  },
+  "offers": {
+    "options": [
+      {
+        "cta": "Als PDF herunterladen",
+        "id": "pdf",
+        "lines": [
+          "Personalisierte Geschichte mit 24 Seiten",
+          "Sofortiger Download",
+          "Dauerhafter Zugriff auf Ihre Bibliothek"
+        ],
+        "pdfLine": "PDF inklusive (sofortiger Zugriff)",
+        "price": "9€ TTC",
+        "title": "PDF-Buch – 24 Seiten"
+      },
+      {
+        "cta": "Gedrucktes Buch erhalten",
+        "id": "print",
+        "lines": [
+          "Gedrucktes Buch mit 24 Seiten",
+          "PDF inklusive",
+          "Premium-Druckqualität",
+          "Sendungsverfolgung inklusive"
+        ],
+        "pdfLine": "PDF inklusive (sofortiger Zugriff)",
+        "price": "25€ TTC",
+        "title": "Gebundenes Buch – 24 Farbseiten"
+      },
+      {
+        "badge": "Am vollständigsten",
+        "cta": "Komplettpaket wählen",
+        "id": "pack",
+        "lines": [
+          "Buch mit 24 Seiten",
+          "Aktivitätsheft mit 50 Seiten",
+          "Korrekturen inklusive",
+          "PDFs inklusive",
+          "Sendungsverfolgung inklusive"
+        ],
+        "pdfLine": "PDF inklusive (sofortiger Zugriff)",
+        "price": "39€ TTC",
+        "title": "Komplettpaket"
+      }
+    ],
+    "packLinkLabel": "Die komplette Erfahrung ansehen"
+  },
+  "pack": {
+    "closing": "Un livre qu’il gardera pendant des années.",
+    "cta": "Choisir le pack complet",
+    "priceLine": "39€ tout compris",
+    "subtitle": "Lire, explorer, et relire — tout est inclus.",
+    "title": "L’Expérience Complète",
+    "trust": "Le prix affiché est le prix final. Aucun frais à payer à la livraison.",
+    "valueLines": [
+      "Livre 24 pages",
+      "Cahier d’activités 50 pages",
+      "Corrigés inclus",
+      "PDF des deux inclus",
+      "Livraison suivie incluse"
+    ]
+  },
+  "personalize": {
+    "subtitle": "Il sera le héros de l’histoire.",
+    "title": "Personnaliser"
+  },
+  "personalizeForm": {
+    "buttons": {
+      "back": "Retour",
+      "continue": "Continuer l’aventure",
+      "pay": "Payer et lancer",
+      "payLoading": "Redirection..."
+    },
+    "consent": {
+      "accept": "J’accepte les <cgv>Conditions Générales de Vente</cgv> et la <privacy>Politique de Confidentialité</privacy>.",
+      "helper": "Vous pouvez vous désinscrire à tout moment.",
+      "marketing": "Je souhaite recevoir des nouvelles et offres ODYSSEY (facultatif).",
+      "trust": "Prix affiché = prix final. Aucun frais à payer à la livraison."
+    },
+    "errors": {
+      "consentRequired": "Veuillez accepter les CGV et la Politique de Confidentialité pour continuer.",
+      "default": "Erreur",
+      "orderCreationFailed": "Création de commande impossible.",
+      "photoConsentRequired": "Merci de confirmer l'autorisation pour les photos.",
+      "sessionMissing": "Session manquante."
+    },
+    "inclusion": {
+      "companion": "Nom compagnon inclusif (optionnel)",
+      "power": "Pouvoir d'inclusion",
+      "theme": "Thème d'inclusion",
+      "tool": "Outil magique"
+    },
+    "labels": {
+      "age": "Âge",
+      "ageHelper": "Le ton s’adapte automatiquement.",
+      "anchors": "Ancres émotionnelles (optionnel)",
+      "childName": "Prénom de l'enfant",
+      "comfortName": "Objet réconfort (nom)",
+      "comfortType": "Objet réconfort (type)",
+      "continueHelper": "Vous pourrez télécharger le PDF depuis votre espace.",
+      "fear": "Petite peur",
+      "fearHelper": "Une peur légère… qui se termine toujours bien.",
+      "gender": "Genre",
+      "language": "Langue principale",
+      "narrativeArchetype": "Archétype narratif",
+      "none": "Aucune",
+      "parentName": "Nom du parent",
+      "parentPhrase": "Phrase refuge",
+      "passion1": "Passion 1",
+      "passion2": "Passion 2",
+      "petName": "Animal (nom)",
+      "petType": "Animal (type)",
+      "photoChild": "Photo enfant",
+      "photoChildHelper": "Pour la ressemblance (optionnel).",
+      "photoComfort": "Photo du doudou",
+      "photoParent": "Photo parent",
+      "photoPet": "Photo de l'animal",
+      "photos": "Photos (optionnel)",
+      "photosHelper": "Optionnel — style artistique, pas photoréaliste.",
+      "product": "Produit",
+      "productOptions": {
+        "packPdf": "Pack PDF",
+        "packPrint": "Pack imprimé",
+        "pdfBook": "Livre PDF",
+        "pdfWorkbook": "Cahier PDF",
+        "printBook": "Livre imprimé",
+        "printWorkbook": "Cahier imprimé"
+      },
+      "sessionInit": "Initialisation de la session…",
+      "universe": "Univers",
+      "visualStyle": "Style visuel"
+    },
+    "preview": {
+      "line": "Ihr Kind ist bereit, {universe} mit {tool} zu erkunden…",
+      "title": "Magische Vorschau",
+      "toolFallback": "ein magisches Werkzeug",
+      "universeFallback": "eine neue Welt"
+    },
+    "progress": {
+      "line": "Schritt {current}/{total} — Nächster: {next}",
+      "next": {
+        "child": "Ihr Kind",
+        "message": "Ihre Nachricht",
+        "review": "Fertigstellen",
+        "world": "Seine Welt"
+      }
+    },
+    "sections": {
+      "child": {
+        "subtitle": "Quelques détails pour que l’histoire lui ressemble.",
+        "title": "✦ Votre enfant"
+      },
+      "message": {
+        "subtitle": "Un message qu’il pourra relire plus tard.",
+        "title": "✦ Votre petit mot"
+      },
+      "world": {
+        "subtitle": "Choisissez l’aventure qui le ferait rêver.",
+        "title": "✦ Son monde"
+      }
+    },
+    "sessionError": "Impossible d'initialiser la session.",
+    "summary": {
+      "age": "Alter",
+      "empty": "—",
+      "estimate": "Geschätzte Zeit: ~2 Minuten",
+      "name": "Name",
+      "product": "Paket",
+      "productFallback": "Paket",
+      "theme": "Profil",
+      "themeFallback": "Profil",
+      "title": "Zusammenfassung",
+      "universe": "Welt"
+    },
+    "validation": {
+      "required": "Pflichtfeld"
+    }
+  },
+  "pricing": {
+    "cardNote": "Einmalzahlung • Keine versteckten Gebühren",
+    "hero": {
+      "subtitle": "Eine 24‑seitige personalisierte Geschichte, sorgfältig an Alter und Interessen angepasst.",
+      "title": "Ein Buch, in dem Ihr Kind der Held wird."
+    },
+    "note": "Der angezeigte Preis ist der Endpreis. Keine Liefergebühren."
+  },
+  "review": {
+    "consent": {
+      "accept": "J’accepte les <cgv>Conditions Générales de Vente</cgv> et la <privacy>Politique de Confidentialité</privacy>.",
+      "helper": "Vous pouvez vous désinscrire à tout moment.",
+      "marketing": "Je souhaite recevoir des nouvelles et offres ODYSSEY (facultatif).",
+      "trust": "Prix affiché = prix final. Aucun frais à payer à la livraison."
+    },
+    "consentError": "Veuillez accepter les CGV et la Politique de Confidentialité pour continuer.",
+    "consentTitle": "Consentement",
+    "cta": {
+      "pay": "Payer et lancer la création",
+      "redirecting": "Redirection..."
+    },
+    "errorNotConfigured": "Not configured yet",
+    "guarantees": [
+      "Aucun abonnement",
+      "Création après commande",
+      "PDF toujours inclus"
+    ],
+    "guaranteesTitle": "Garanties",
+    "recapEmpty": "Récapitulatif non disponible.",
+    "recapLabels": {
+      "age": "Âge",
+      "child": "Enfant",
+      "fear": "Peur",
+      "passions": "Passions",
+      "universe": "Univers"
+    },
+    "recapTitle": "Récapitulatif",
+    "subtitle": "Un dernier regard avant la création.",
+    "title": "Vérifiez votre commande"
+  },
+  "seo": {
+    "description": "Erstellen Sie eine personalisierte Geschichte und ein Aktivitätsheft für Ihr Kind. Sofort-PDF, keine versteckten Kosten, Einmalzahlung.",
+    "title": "Odyssey — Personalisierte Kindergeschichten"
+  },
+  "status": {
+    "download": "Télécharger le PDF",
+    "downloadPreparing": "Téléchargement en préparation…",
+    "fallbackProcessing": "Votre commande avance…",
+    "headerSubtitle": "Cela prend quelques minutes. Vous recevrez un email dès que c’est prêt.",
+    "headerTitle": "Votre création est en cours…",
+    "issueMessage": "Un léger délai est en cours. Votre création est sécurisée.",
+    "openDashboard": "Ouvrir le dashboard",
+    "percentLabel": "Progression: {percent}%",
+    "pollError": "Mise à jour en cours…",
+    "readyMessage": "Votre création est prête.",
+    "redirectingDashboard": "Redirection vers le dashboard…",
+    "retry": "Réessayer",
+    "stageMessages": {
+      "IMAGES": "Nous illustrons les scènes…",
+      "PDF": "Nous mettons en page le livre…",
+      "PRINT": "L’impression est en cours…",
+      "TEXT": "Nous écrivons l’histoire…"
+    },
+    "steps": [
+      "Écriture de l’histoire",
+      "Illustrations",
+      "Mise en page",
+      "Impression"
+    ]
+  },
+  "analytics": {
+    "banner": {
+      "title": "Messpr?ferenzen",
+      "body": "Wir verwenden anonyme Messungen, um das Erlebnis zu verbessern. M?chten Sie zustimmen?",
+      "accept": "Zustimmen",
+      "decline": "Ablehnen"
+    }
+  }
+}

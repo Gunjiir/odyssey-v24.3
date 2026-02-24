@@ -1,0 +1,4 @@
+export {
+  PROMPT_VERSION as COVER_MASTER_PROMPT_VERSION,
+  TEMPLATE as COVER_MASTER_PROMPT_TEMPLATE
+} from "./v1/cover.master.v1.js";

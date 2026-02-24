@@ -1,0 +1,80 @@
+export type StoryAgeProfile = {
+  bucket: "AGE_3_5" | "AGE_6_7" | "AGE_8_9" | "AGE_10_11";
+  minWordsPerSpread: number;
+  maxWordsPerSpread: number;
+  directives: string[];
+  requireSensoryDetails: boolean;
+  allowInternalMonologue: boolean;
+  allowDialogue: boolean;
+  requireContradictoryThought: boolean;
+};
+
+function toSafeInt(value: number, fallback: number) {
+  return Number.isFinite(value) ? Math.trunc(value) : fallback;
+}
+
+export function ageProfile(age: number): StoryAgeProfile {
+  const safeAge = toSafeInt(age, 7);
+  if (safeAge <= 5) {
+    return {
+      bucket: "AGE_3_5",
+      minWordsPerSpread: 40,
+      maxWordsPerSpread: 70,
+      directives: [
+        "Use short, simple sentences",
+        "Keep emotions explicit and concrete",
+        "Avoid complex internal monologue"
+      ],
+      requireSensoryDetails: false,
+      allowInternalMonologue: false,
+      allowDialogue: false,
+      requireContradictoryThought: false
+    };
+  }
+  if (safeAge <= 7) {
+    return {
+      bucket: "AGE_6_7",
+      minWordsPerSpread: 70,
+      maxWordsPerSpread: 110,
+      directives: [
+        "Use varied sentence rhythm",
+        "Allow one short dialogue occasionally",
+        "Use light imagery and small metaphors"
+      ],
+      requireSensoryDetails: false,
+      allowInternalMonologue: true,
+      allowDialogue: true,
+      requireContradictoryThought: false
+    };
+  }
+  if (safeAge <= 9) {
+    return {
+      bucket: "AGE_8_9",
+      minWordsPerSpread: 120,
+      maxWordsPerSpread: 170,
+      directives: [
+        "Require sensory details (sound, texture, light)",
+        "Allow rare but pivotal first-person inner thought",
+        "Sustain tension across multiple spreads"
+      ],
+      requireSensoryDetails: true,
+      allowInternalMonologue: true,
+      allowDialogue: true,
+      requireContradictoryThought: true
+    };
+  }
+  return {
+    bucket: "AGE_10_11",
+    minWordsPerSpread: 150,
+    maxWordsPerSpread: 220,
+    directives: [
+      "Show internal conflict and ambivalence",
+      "Delay resolution so progress feels earned",
+      "Strengthen symbol thread and callbacks"
+    ],
+    requireSensoryDetails: true,
+    allowInternalMonologue: true,
+    allowDialogue: true,
+    requireContradictoryThought: true
+  };
+}

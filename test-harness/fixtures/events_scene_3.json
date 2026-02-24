@@ -1,0 +1,4 @@
+[
+  { "scene_id": "scene_3", "event_type": "choose_object", "payload": { "objet_symbolique_id": "teddy" } },
+  { "scene_id": "scene_3", "event_type": "trial_result", "payload": { "logic_score": 0.7, "focus_score": 0.6, "bravery_style": "investigate", "empathy_score": 0.8, "duration_ms": 42000 } }
+]

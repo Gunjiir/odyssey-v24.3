@@ -1,0 +1,571 @@
+// Prisma schema for the MVP test harness
+// Run: npx prisma migrate dev
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SessionStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  QUEUED
+  GENERATING
+  PRINTING
+  SHIPPED
+  DONE
+  ERROR
+}
+
+enum ProductType {
+  BOOK
+  WORKBOOK
+  PACK
+}
+
+enum PrintProvider {
+  GELATO
+}
+
+enum PaymentProvider {
+  STRIPE
+}
+
+enum PrintStatus {
+  NOT_REQUESTED
+  SUBMITTED
+  IN_PRODUCTION
+  SHIPPED
+  DELIVERED
+  FAILED
+}
+
+enum GenerationJobStatus {
+  QUEUED
+  RUNNING
+  DONE
+  ERROR
+}
+
+enum GenerationRunStatus {
+  QUEUED
+  RUNNING
+  DONE
+  DONE_WITH_ERRORS
+  ERROR
+}
+
+enum GenerationArtifactType {
+  STORY
+  IMAGE
+  WORKBOOK
+}
+
+enum GenerationArtifactStatus {
+  PENDING
+  RUNNING
+  DONE
+  ERROR
+  STALE
+}
+
+enum ArtifactType {
+  STORY_JSON
+  IMAGE_PAGE
+  PDF_BOOK
+  PDF_WORKBOOK
+  PDF_CORRECTIONS
+  PRINT_INTERIOR
+  PRINT_COVER
+  QR_CODE
+}
+
+enum WebhookProvider {
+  STRIPE
+  GELATO
+}
+
+enum AssetKind {
+  child_photo
+  parent_photo
+  comfort_object_photo
+  pet_photo
+  generated_image
+  qr_code
+}
+
+enum PipelineStep {
+  TEXT
+  IMAGE
+  PDF_BOOK
+  PDF_WORKBOOK
+  PDF_PACK
+  PRINT
+  WORKBOOK
+}
+
+enum StepRunStatus {
+  RUNNING
+  DONE
+  ERROR
+}
+
+model OnboardingSession {
+  id                String           @id @default(uuid())
+  status            SessionStatus    @default(IN_PROGRESS)
+  schemaVersion     Int              @default(1)
+  derivedProfile    Json?
+  retentionUntil    DateTime?
+  consentVersion    String?
+  consentAt         DateTime?
+  uploadToken       String?          @unique
+  uploadTokenExpiresAt DateTime?
+  childPhotoKey     String?
+  parentPhotoKey    String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  events            OnboardingEvent[]
+  orders            Order[]
+  assets            Asset[]
+}
+
+model User {
+  id        String        @id @default(uuid())
+  email     String        @unique
+  createdAt DateTime      @default(now())
+  sessions  AuthSession[]
+  orders    Order[]
+}
+
+model AuthSession {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  purpose   String   @default("session")
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model OnboardingEvent {
+  id         String   @id @default(uuid())
+  sessionId  String
+  sceneId    String
+  eventType  String
+  payload    Json
+  schemaVersion Int   @default(1)
+  createdAt  DateTime @default(now())
+
+  session    OnboardingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+}
+
+model Order {
+  id                   String        @id @default(uuid())
+  onboardingSessionId  String
+  productType          ProductType   @default(BOOK)
+  status               OrderStatus   @default(PENDING)
+  printIncluded        Boolean       @default(false)
+  printStatus          PrintStatus   @default(NOT_REQUESTED)
+  quantity             Int           @default(1)
+  shippingAddressId    String?
+  gelatoOrderReferenceId String?
+  userId               String?
+  claimToken           String?       @unique
+  claimTokenHash       String?       @unique
+  claimTokenExpiresAt  DateTime?
+  orderToken           String?       @unique
+  orderNumber          String?       @unique
+  variationSeed        String?
+  payerEmail           String?
+  termsAcceptedAt      DateTime?
+  termsVersion         String?
+  privacyAcceptedAt    DateTime?
+  privacyVersion       String?
+  marketingOptIn       Boolean       @default(false)
+  marketingOptInAt     DateTime?
+  marketingVersion     String?
+  languagePrimary      String        @default("fr")
+  pdfReadyEmailSentAt  DateTime?
+  derivedProfile       Json?
+  parentOptions        Json?
+  generationInputJson  Json?
+  generationPromptJson Json?
+  storyJson            Json?
+  imageDirectivesJson  Json?
+  imagePromptsJson     Json?
+  imageResultsJson     Json?
+  workbookJson         Json?
+  workbookCorrectionsJson Json?
+  workbookPlanJson     Json?
+  workbookPromptsJson  Json?
+  workbookImageResultsJson Json?
+  dashboardToken       String?       @unique
+  qrAssetId            String?
+  qrUrl                String?
+  bookPdfUrl           String?
+  workbookPdfUrl       String?
+  packPdfUrl           String?
+  trackingUrl          String?
+  progressSteps        Json?
+  assetsJson           Json?
+  metadata             Json?
+  links                Json?
+  errorCode            String?
+  errorMessage         String?
+  stripeCheckoutSessionId String?
+  stripePaymentIntentId String?
+  paymentProvider      PaymentProvider?
+  lineItems            Json?
+  regenFreeCount       Int           @default(0)
+  startedAt            DateTime?
+  finishedAt           DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  session              OnboardingSession @relation(fields: [onboardingSessionId], references: [id], onDelete: Cascade)
+  shippingAddress      ShippingAddress? @relation(fields: [shippingAddressId], references: [id])
+  printOrder            PrintOrder?
+  generationJob         GenerationJob?
+  runs                 GenerationRun[]
+  artifacts            GenerationArtifact[]
+  artifactsV1          Artifact[]
+  dashboard            DashboardLink?
+  user                 User?         @relation(fields: [userId], references: [id])
+  stepRuns             StepRun[]
+  claimTokens          ClaimToken[]
+  volume              Volume?
+  orderUpgrades       OrderUpgrade[]
+  storyFingerprints   StoryFingerprint[]
+  images              Image[]
+
+  @@index([onboardingSessionId])
+  @@unique([paymentProvider, stripePaymentIntentId])
+}
+
+model Series {
+  id              String   @id @default(cuid())
+  parentUserId    String?
+  childFingerprint String
+  createdAt       DateTime @default(now())
+  volumes         Volume[]
+
+  @@index([childFingerprint])
+}
+
+model Volume {
+  id           String   @id @default(cuid())
+  seriesId     String
+  orderId      String   @unique
+  volumeNumber Int
+  canonSummary String?
+  canonFacts   Json?
+  createdAt    DateTime @default(now())
+
+  series       Series   @relation(fields: [seriesId], references: [id])
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([seriesId, volumeNumber])
+}
+
+model OrderCounter {
+  id         Int      @id @default(1)
+  nextNumber Int      @default(1)
+  updatedAt  DateTime @updatedAt
+}
+
+model DashboardLink {
+  id        String   @id @default(uuid())
+  orderId   String   @unique
+  token     String   @unique
+  createdAt DateTime @default(now())
+
+  order     Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model ShippingAddress {
+  id         String   @id @default(uuid())
+  firstName  String   @db.VarChar(40)
+  lastName   String   @db.VarChar(40)
+  email      String   @db.VarChar(120)
+  phone      String?  @db.VarChar(40)
+  address1   String   @db.VarChar(80)
+  address2   String?  @db.VarChar(80)
+  city       String   @db.VarChar(60)
+  postalCode String   @db.VarChar(20)
+  region     String?  @db.VarChar(60)
+  countryCode String  @db.Char(2)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  orders     Order[]
+}
+
+model PrintOrder {
+  id              String       @id @default(uuid())
+  orderId         String       @unique
+  provider        PrintProvider
+  providerOrderId String
+  providerReferenceId String?
+  status          PrintStatus  @default(SUBMITTED)
+  trackingUrl     String?
+  trackingNumber  String?
+  carrier         String?
+  lastEventJson   Json?
+  errorCode       String?
+  errorMessage    String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  order           Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerOrderId])
+}
+
+model GenerationRun {
+  id            String   @id @default(cuid())
+  orderId       String
+  productType   ProductType
+  runIndex      Int
+  schemaVersion Int      @default(1)
+  seasonId      String?
+  status        GenerationRunStatus @default(QUEUED)
+  errorCode     String?
+  errorMessage  String?
+  inputFormJson Json
+  identityJson  Json?
+  outputsJson   Json?
+  metricsJson   Json?
+  createdAt     DateTime @default(now())
+
+  order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, runIndex])
+  @@index([orderId])
+}
+
+model GenerationJob {
+  id                     String              @id @default(uuid())
+  orderId                String              @unique
+  status                 GenerationJobStatus @default(QUEUED)
+  promptVersionText      String              @default("v1.0")
+  promptVersionImage     String              @default("v1.0")
+  promptVersionWorkbook  String              @default("v1.0")
+  startedAt              DateTime?
+  finishedAt             DateTime?
+  errorCode              String?
+  errorMessageDev        String?
+  errorMessageUser       String?
+  metricsJson            Json?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  order                  Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  artifacts              Artifact[]
+}
+
+model GenerationArtifact {
+  id             String                   @id @default(uuid())
+  orderId        String
+  type           GenerationArtifactType
+  index          Int?
+  scope          String?
+  status         GenerationArtifactStatus @default(PENDING)
+  promptVersion  String?
+  promptHash     String?
+  outputUrl      String?
+  outputJson     Json?
+  errorCode      String?
+  errorMessage   String?
+  isFree         Boolean                  @default(true)
+  requiresPayment Boolean                 @default(false)
+  reason         String?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+
+  order          Order                    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, type, index, promptVersion, promptHash])
+  @@index([orderId])
+}
+
+model Artifact {
+  id         String       @id @default(uuid())
+  orderId    String
+  jobId      String?
+  type       ArtifactType
+  storageKey String?
+  url        String?
+  mimeType   String?
+  pageNumber Int?
+  createdAt  DateTime     @default(now())
+
+  order      Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  job        GenerationJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@unique([orderId, type, pageNumber])
+  @@index([orderId])
+}
+
+model MetricCounter {
+  id        String   @id @default(uuid())
+  bucket    String
+  metric    String
+  value     Int
+  updatedAt DateTime @updatedAt
+
+  @@unique([bucket, metric])
+  @@index([bucket])
+}
+
+model MetricTimer {
+  id        String   @id @default(uuid())
+  bucket    String
+  metric    String
+  count     Int
+  sum       Float
+  min       Float
+  max       Float
+  updatedAt DateTime @updatedAt
+
+  @@unique([bucket, metric])
+  @@index([bucket])
+}
+
+model StoryFingerprint {
+  id              String   @id @default(uuid())
+  orderId         String
+  fingerprintHash String
+  meta            Json?
+  createdAt       DateTime @default(now())
+
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([createdAt])
+  @@index([fingerprintHash])
+}
+
+model Image {
+  id           String   @id @default(cuid())
+  orderId      String
+  pageNumber   Int
+  imageUrl     String
+  promptVersion String?
+  mode         String?
+  status       String
+  createdAt    DateTime @default(now())
+
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, pageNumber])
+}
+
+model WebhookEvent {
+  id          String          @id @default(uuid())
+  provider    WebhookProvider
+  eventId     String
+  receivedAt  DateTime        @default(now())
+  processedAt DateTime?
+  payloadJson Json
+
+  @@unique([provider, eventId])
+}
+
+model StripeEventProcessed {
+  id            String   @id @default(uuid())
+  stripeEventId String   @unique
+  createdAt     DateTime @default(now())
+  processedAt   DateTime?
+}
+
+model StripeEvent {
+  id          String   @id
+  type        String
+  processedAt DateTime?
+  createdAt   DateTime @default(now())
+}
+
+model DataDeletionRequest {
+  id           String   @id @default(uuid())
+  email        String?
+  sessionId    String?
+  orderId      String?
+  status       String   @default("REQUESTED")
+  requestedAt  DateTime @default(now())
+  completedAt  DateTime?
+}
+
+model ClaimToken {
+  id        String   @id @default(uuid())
+  orderId   String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  revokedAt DateTime?
+
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model OrderUpgrade {
+  id              String   @id @default(uuid())
+  orderId         String
+  upgradeCode     String
+  amountCents     Int
+  stripeSessionId String?  @unique
+  status          String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model Asset {
+  id        String    @id @default(uuid())
+  kind      AssetKind
+  sessionId String
+  url       String?
+  storageKey String?
+  pageIndex Int?
+  version   String?
+  createdAt DateTime  @default(now())
+
+  session   OnboardingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@unique([sessionId, kind, pageIndex, version])
+}
+
+model StepRun {
+  id        String        @id @default(uuid())
+  orderId   String
+  step      PipelineStep
+  version   String
+  status    StepRunStatus @default(RUNNING)
+  startedAt DateTime      @default(now())
+  finishedAt DateTime?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  order     Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, step, version])
+  @@index([orderId])
+}
