@@ -186,6 +186,12 @@ function hasIssue(issues: StoryQaIssue[], code: StoryQaIssue["code"]): boolean {
   return issues.some((issue) => issue.code === code);
 }
 
+function sameLiteral(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = String(a ?? "").trim().toLowerCase();
+  const right = String(b ?? "").trim().toLowerCase();
+  return !!left && left === right;
+}
+
 function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -433,24 +439,49 @@ function ensureMinWordCountOnPage(
 ): boolean {
   if (!page) return false;
   let changed = false;
-  const filler =
-    locale.startsWith("fr")
-      ? "L'enfant avance par un geste concret, observe un detail utile, puis choisit la suite."
-      : "The child takes one concrete action, notices a useful detail, and chooses the next step.";
-  const fillerShort =
-    locale.startsWith("fr")
-      ? "L'enfant agit encore, avec attention."
-      : "The child acts again, carefully.";
-  const fillerWords = countWords(filler);
-  const fillerShortWords = Math.max(1, countWords(fillerShort));
+  const fillerPool = locale.startsWith("fr")
+    ? [
+        "Le decor repond par un detail utile, et l'enfant ajuste son pas.",
+        "Un signe discret dans la scene aide l'enfant a choisir la suite.",
+        "Le geste reste simple, mais il change la maniere d'avancer.",
+        "La tension reste douce, et l'enfant observe avant d'agir.",
+        "Un compagnon discret reste present, comme un soutien silencieux."
+      ]
+    : [
+        "The scene answers with a useful detail, and the child adjusts their step.",
+        "A quiet sign in the scene helps the child choose what comes next.",
+        "The action stays simple, but it changes how the child moves forward.",
+        "The tension stays gentle, and the child watches before acting.",
+        "A gentle companion cue stays present like silent support."
+      ];
+  const fillerShortPool = locale.startsWith("fr")
+    ? [
+        "L'enfant agit encore, avec attention.",
+        "Un detail utile revient.",
+        "Le pas reste choisi.",
+        "Le geste se precise."
+      ]
+    : [
+        "The child acts again, carefully.",
+        "A useful detail returns.",
+        "The step stays intentional.",
+        "The movement becomes clearer."
+      ];
   let guard = 0;
   while (countWords(page.text) < minWords && guard < 8) {
     const currentWords = countWords(page.text);
     const remaining = minWords - currentWords;
+    const filler = fillerPool[(page.page + guard) % fillerPool.length] ?? fillerPool[0]!;
+    const fillerShort =
+      fillerShortPool[(page.page + guard) % fillerShortPool.length] ?? fillerShortPool[0]!;
+    const fillerWords = countWords(filler);
+    const fillerShortWords = Math.max(1, countWords(fillerShort));
+    const pageAlreadyHasLong = new RegExp(escapeRegex(filler), "i").test(page.text);
+    const pageAlreadyHasShort = new RegExp(escapeRegex(fillerShort), "i").test(page.text);
     const candidate =
-      currentWords + fillerWords <= maxWords
+      !pageAlreadyHasLong && currentWords + fillerWords <= maxWords
         ? filler
-        : currentWords + fillerShortWords <= maxWords
+        : !pageAlreadyHasShort && currentWords + fillerShortWords <= maxWords
         ? fillerShort
         : remaining > 0
         ? String(fillerShort)
@@ -510,6 +541,7 @@ export function applyDeterministicFallbackPatches(params: {
     "symbole";
   const obstacleSymbol = String(symbol.obstacleSymbol ?? symbol.symbolName).trim() || symbol.symbolName;
   const directionSymbol = String(symbol.directionSymbol ?? symbol.symbolName).trim() || symbol.symbolName;
+  const centralMatchesDirection = sameLiteral(centralSymbolName, directionSymbol);
   const universeProfile = getUniverseCohesionProfile({
     universeId: params.generationInput.narrative.universeCategory,
     locale
@@ -957,7 +989,11 @@ export function applyDeterministicFallbackPatches(params: {
     ) {
       ensureCentralSymbolOnPage(targetEarly.page, "early");
     }
-    if (targetEarly && !targetEarly.text.toLowerCase().includes(directionSymbol.toLowerCase())) {
+    if (
+      !centralMatchesDirection &&
+      targetEarly &&
+      !targetEarly.text.toLowerCase().includes(directionSymbol.toLowerCase())
+    ) {
       targetEarly.text = ensurePunctuation(`${directionSymbol} reste un repere discret. ${targetEarly.text}`);
       patched.add(targetEarly.page);
     }
@@ -1002,7 +1038,11 @@ export function applyDeterministicFallbackPatches(params: {
       byPage.get(lateIssuePage) ??
       byPage.get(totalPages) ??
       byPage.get(Math.max(1, totalPages - 1));
-    if (targetLate && !targetLate.text.toLowerCase().includes(directionSymbol.toLowerCase())) {
+    if (
+      !centralMatchesDirection &&
+      targetLate &&
+      !targetLate.text.toLowerCase().includes(directionSymbol.toLowerCase())
+    ) {
       targetLate.text = ensurePunctuation(`${directionSymbol} guide encore le pas. ${targetLate.text}`);
       patched.add(targetLate.page);
     }
@@ -1325,6 +1365,107 @@ export function applyDeterministicFallbackPatches(params: {
       enforceWordCapOnPage(page, ageWordProfile.maxWordsPerSpread);
     }
     if (page.text !== before) patched.add(page.page);
+  }
+
+  if (
+    centralMatchesDirection &&
+    (hasIssue(issues, "SYMBOL_LOW_OCCURRENCE") ||
+      hasIssue(issues, "SYMBOL_DIRECTION_LATE_MISSING") ||
+      hasIssue(issues, "SYMBOL_MISSING_EARLY"))
+  ) {
+    const lateStart = normalizePageToStory(17, totalPages);
+    const issuePages = issues
+      .filter((entry) => entry.code === "SYMBOL_LOW_OCCURRENCE")
+      .map((entry) => clampPage(entry.page))
+      .filter((page, index, arr) => arr.indexOf(page) === index)
+      .sort((a, b) => a - b);
+    const injectCentralOnPage = (pageNo: number, variant: "early" | "mid" | "late"): boolean => {
+      const page = byPage.get(clampPage(pageNo));
+      if (!page) return false;
+      if (pagesContainingLiteral([page], centralSymbolName).length) return false;
+      const before = page.text;
+      const line = locale.startsWith("fr")
+        ? variant === "early"
+          ? `${centralSymbolName} apparait comme un repere discret.`
+          : variant === "late"
+          ? `${centralSymbolName} guide encore le pas.`
+          : `${centralSymbolName} revient comme un repere discret.`
+        : variant === "early"
+        ? `${centralSymbolName} appears as a quiet landmark.`
+        : variant === "late"
+        ? `${centralSymbolName} still guides the next step.`
+        : `${centralSymbolName} returns as a quiet landmark.`;
+      page.text = ensurePunctuation(`${line} ${page.text}`);
+      if (countWords(page.text) > ageWordProfile.maxWordsPerSpread) {
+        page.text = trimToWordLimit(page.text, ageWordProfile.maxWordsPerSpread);
+      }
+      if (page.text !== before) {
+        patched.add(page.page);
+        return true;
+      }
+      return false;
+    };
+
+    let aliasHits = pagesContainingLiteral(nextPages, centralSymbolName).sort((a, b) => a - b);
+    if (!aliasHits.some((page) => page <= 4)) {
+      const earlyTarget = byPage.get(4) ?? byPage.get(3) ?? byPage.get(2) ?? byPage.get(1);
+      if (earlyTarget) {
+        injectCentralOnPage(earlyTarget.page, "early");
+        aliasHits = pagesContainingLiteral(nextPages, centralSymbolName).sort((a, b) => a - b);
+      }
+    }
+    if (!aliasHits.some((page) => page >= lateStart)) {
+      const lateTargetPage =
+        issuePages.find((page) => page >= lateStart) ??
+        normalizePageToStory(18, totalPages) ??
+        totalPages;
+      injectCentralOnPage(lateTargetPage, "late");
+      aliasHits = pagesContainingLiteral(nextPages, centralSymbolName).sort((a, b) => a - b);
+    }
+    const fillTargets = [
+      ...issuePages,
+      normalizePageToStory(12, totalPages),
+      normalizePageToStory(19, totalPages),
+      totalPages
+    ].filter((page, index, arr) => page >= 1 && page <= totalPages && arr.indexOf(page) === index);
+    for (const pageNo of fillTargets) {
+      if (aliasHits.length >= 3) break;
+      injectCentralOnPage(pageNo, pageNo >= lateStart ? "late" : pageNo <= 4 ? "early" : "mid");
+      aliasHits = pagesContainingLiteral(nextPages, centralSymbolName).sort((a, b) => a - b);
+    }
+
+    aliasHits = pagesContainingLiteral(nextPages, centralSymbolName).sort((a, b) => a - b);
+    if (aliasHits.length > 3) {
+      const preserve = new Set<number>();
+      const early = aliasHits.find((page) => page <= 4) ?? aliasHits[0];
+      const late = [...aliasHits].reverse().find((page) => page >= lateStart) ?? aliasHits[aliasHits.length - 1];
+      const issueMid = issuePages.find((page) => aliasHits.includes(page));
+      if (typeof early === "number") preserve.add(early);
+      if (typeof late === "number") preserve.add(late);
+      if (typeof issueMid === "number") preserve.add(issueMid);
+      for (const pageNo of capSymbolMentionsWithPreserve({
+        pages: nextPages,
+        literal: centralSymbolName,
+        max: 3,
+        preservePages: [...preserve]
+      })) {
+        patched.add(pageNo);
+      }
+    }
+
+    aliasHits = pagesContainingLiteral(nextPages, centralSymbolName).sort((a, b) => a - b);
+    if (aliasHits.length < 3) {
+      for (const pageNo of [
+        ...fillTargets,
+        normalizePageToStory(4, totalPages),
+        normalizePageToStory(9, totalPages),
+        totalPages
+      ].filter((page, index, arr) => page >= 1 && page <= totalPages && arr.indexOf(page) === index)) {
+        if (aliasHits.length >= 3) break;
+        injectCentralOnPage(pageNo, pageNo >= lateStart ? "late" : pageNo <= 4 ? "early" : "mid");
+        aliasHits = pagesContainingLiteral(nextPages, centralSymbolName).sort((a, b) => a - b);
+      }
+    }
   }
 
   return {

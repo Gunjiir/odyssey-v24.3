@@ -1,5 +1,9 @@
 import type { GenerationInputV1 } from "../domain/generation/generationInput.js";
-import { generateStory } from "../domain/generation/flowA_story.js";
+import {
+  generateStory,
+  getStoryGenerationDebug,
+  type StoryGenerationDebugSnapshot
+} from "../domain/generation/flowA_story.js";
 import type { StoryOutput } from "../domain/generation/storyOutput.schema.js";
 import { TEXT_MAX_RETRIES } from "../config/reliability.js";
 import { env } from "../infra/env.js";
@@ -14,6 +18,10 @@ type TextGenResult = {
   story: StoryOutput;
   status: "TEXT_OK" | "TEXT_FALLBACK_USED" | "TEXT_FAILED_RECOVERED";
   variation: { seedUsed: string; bumpUsed: number; templateId: string };
+  debug?: {
+    llm?: StoryGenerationDebugSnapshot | null;
+    fallbackTrigger?: { name?: string; code?: string; message: string } | null;
+  };
 };
 
 function isTransientError(err: unknown) {
@@ -179,6 +187,7 @@ export async function generateStoryWithFallback(
       universeId: input.narrative.universeCategory ?? "",
       seasonId: options?.seasonId ?? null
     });
+  let lastLlmDebug: StoryGenerationDebugSnapshot | null = null;
   for (let attempt = 0; attempt <= maxTransientRetries; attempt += 1) {
     const startedAt = Date.now();
     try {
@@ -219,6 +228,7 @@ export async function generateStoryWithFallback(
       const durationMs = Date.now() - startedAt;
       observeTimer("llm_text_duration_ms", durationMs, { model, promptVersion });
       incCounter("llm_text_success_count", { model, promptVersion });
+      lastLlmDebug = getStoryGenerationDebug(story);
       return {
         story,
         status: attempt === 0 ? "TEXT_OK" : "TEXT_FALLBACK_USED",
@@ -226,6 +236,9 @@ export async function generateStoryWithFallback(
           seedUsed: variationPack.seedUsed,
           bumpUsed,
           templateId: variationPack.template.id
+        },
+        debug: {
+          llm: lastLlmDebug
         }
       };
     } catch (err) {
@@ -247,6 +260,7 @@ export async function generateStoryWithFallback(
         incCounter("llm_text_fail_count", { model, promptVersion, code });
       }
       lastError = err;
+      lastLlmDebug = getStoryGenerationDebug(err);
       if (!isTransientError(err) || attempt >= maxTransientRetries) break;
     }
   }
@@ -259,6 +273,16 @@ export async function generateStoryWithFallback(
       seedUsed: basePack.seedUsed,
       bumpUsed: 0,
       templateId: basePack.template.id
+    },
+    debug: {
+      llm: lastLlmDebug,
+      fallbackTrigger: lastError
+        ? {
+            name: typeof (lastError as any)?.name === "string" ? (lastError as any).name : undefined,
+            code: typeof (lastError as any)?.code === "string" ? (lastError as any).code : undefined,
+            message: String((lastError as any)?.message ?? "Unknown error")
+          }
+        : null
     }
   };
 }

@@ -309,9 +309,56 @@ export async function devRoutes(app: FastifyInstance) {
       seasonId
     });
 
+    if (body.force && order.status === "DONE") {
+      await prisma.stepRun.deleteMany({ where: { orderId: order.id } });
+    }
+
+    const cleanedAssets =
+      body.force && order.status === "DONE" && order.assetsJson && typeof order.assetsJson === "object"
+        ? (() => {
+            const next = { ...(order.assetsJson as Record<string, unknown>) };
+            delete (next as any).bookPdfKey;
+            delete (next as any).bookPdfUrl;
+            delete (next as any).pdfKey;
+            delete (next as any).pdfUrl;
+            delete (next as any).packPdfKey;
+            delete (next as any).packPdfUrl;
+            return next;
+          })()
+        : undefined;
+    const cleanedMetadata =
+      body.force && order.status === "DONE" && order.metadata && typeof order.metadata === "object"
+        ? (() => {
+            const next = { ...(order.metadata as Record<string, unknown>) } as Record<string, any>;
+            if (next.ops && typeof next.ops === "object") {
+              next.ops = { ...next.ops };
+              if (next.ops.steps && typeof next.ops.steps === "object") {
+                next.ops.steps = { ...next.ops.steps };
+                delete next.ops.steps.interiorPdf;
+                delete next.ops.steps.pdf;
+              }
+            }
+            return next;
+          })()
+        : undefined;
+
     await prisma.order.update({
       where: { id: order.id },
-      data: { status: "QUEUED", errorCode: null, errorMessage: null }
+      data: {
+        status: "QUEUED",
+        finishedAt: null,
+        errorCode: null,
+        errorMessage: null,
+        ...(body.force && order.status === "DONE"
+          ? {
+              bookPdfUrl: null,
+              workbookPdfUrl: null,
+              packPdfUrl: null,
+              ...(cleanedAssets ? { assetsJson: cleanedAssets as any } : {}),
+              ...(cleanedMetadata ? { metadata: cleanedMetadata as any } : {})
+            }
+          : {})
+      }
     });
 
     await enqueueTextGenerationJob({

@@ -129,6 +129,30 @@ function parseReplicateMapping(): Partial<ReplicateMapping> | undefined {
 
 export function createSceneryProvider(): ImageProvider {
   if (env.ODYSSEY_SIM_MODE || env.AI_SIM_MODE) {
+    return withGovernor(new MockImageProvider(env.IMAGE_PROVIDER ?? "openai_image"));
+  }
+  const provider = env.IMAGE_SCENERY_PROVIDER ?? env.IMAGE_PROVIDER;
+  if (provider === "replicate" || provider === "sd_replicate") {
+    if (!env.REPLICATE_API_TOKEN || !env.REPLICATE_API_TOKEN.trim()) {
+      throw new Error("REPLICATE_API_TOKEN missing (scenery provider cannot run)");
+    }
+    const model =
+      env.REPLICATE_MODEL_IMAGE_BASE ??
+      env.REPLICATE_MODEL ??
+      "";
+    if (!model) {
+      throw new Error("REPLICATE_MODEL missing (scenery provider cannot run)");
+    }
+    return withGovernor(
+      new SdxlIpAdapterProvider(
+        env.REPLICATE_API_TOKEN ?? "",
+        model,
+        parseReplicateMapping(),
+        undefined
+      )
+    );
+  }
+  if (provider === "mock") {
     return withGovernor(new MockImageProvider("openai_image"));
   }
   if (env.NODE_ENV === "production" && !env.OPENAI_API_KEY) {

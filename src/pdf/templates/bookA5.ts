@@ -52,12 +52,20 @@ export function renderBookA5Html(params: {
   padToMultipleOf?: number;
   padToTotalPages?: number;
   locale?: string | null;
+  childAge?: number | null;
 }): string {
   const pageWidth = BOOK_INTERIOR_SPEC.trimMm.width + BOOK_INTERIOR_SPEC.bleedMm * 2;
   const pageHeight = BOOK_INTERIOR_SPEC.trimMm.height + BOOK_INTERIOR_SPEC.bleedMm * 2;
   const safe = BOOK_INTERIOR_SPEC.safeMarginMm;
   const bleed = BOOK_INTERIOR_SPEC.bleedMm;
   const safeStoryTitle = sanitizeStoryTitle(params.title ?? "");
+  const childAge = Number.isFinite(Number(params.childAge)) ? Number(params.childAge) : 7;
+  const textFontPt = childAge <= 6 ? 13.8 : childAge <= 9 ? 12.8 : 11.8;
+  const pageTitlePt = childAge <= 6 ? 12.2 : childAge <= 9 ? 11.6 : 11;
+  const lineHeight = childAge <= 6 ? 1.62 : childAge <= 9 ? 1.58 : 1.52;
+  const paraGapMm = childAge <= 6 ? 3.8 : 3.4;
+  const indentMm = childAge <= 6 ? 3.2 : 4;
+  const columnMaxMm = childAge <= 6 ? 106 : childAge <= 9 ? 112 : 118;
   const padTo = params.padToMultipleOf ?? 0;
   const storyCount = params.pages.length;
   const totalTarget = params.padToTotalPages ?? storyCount;
@@ -135,7 +143,7 @@ export function renderBookA5Html(params: {
       }
       .text-column {
         width: 100%;
-        max-width: 118mm;
+        max-width: ${columnMaxMm}mm;
         margin: 0 auto;
         display: flex;
         flex-direction: column;
@@ -160,22 +168,24 @@ export function renderBookA5Html(params: {
       }
       .page-title {
         margin: 0 0 4mm 0;
-        font-size: 11pt;
+        font-size: ${pageTitlePt}pt;
         font-weight: 600;
         letter-spacing: 0.01em;
         color: #323232;
       }
       .text {
-        font-size: 11.4pt;
-        line-height: 1.52;
+        font-size: ${textFontPt}pt;
+        line-height: ${lineHeight};
+        letter-spacing: 0.002em;
         overflow: hidden;
+        text-wrap: pretty;
       }
       .text p {
-        margin: 0 0 3.2mm 0;
+        margin: 0 0 ${paraGapMm}mm 0;
         text-align: left;
       }
       .text p + p {
-        text-indent: 4mm;
+        text-indent: ${indentMm}mm;
       }
       .image-page {
         padding: 0;

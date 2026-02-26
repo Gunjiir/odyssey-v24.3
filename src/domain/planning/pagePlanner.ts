@@ -85,6 +85,33 @@ function shouldIncludePassion(pageNumber: number, offset: number): boolean {
   return pageNumber % mod === 0;
 }
 
+function shouldIncludeCompanionOnPage(params: {
+  pageNumber: number;
+  totalPages: number;
+  beat: string;
+  ctx: GenerationContext;
+}): boolean {
+  const hasNamedCompanion = safeNonEmpty(params.ctx.INCLUSIVE_COMPANION_NAME, "").length > 0;
+  const hasCarryableCompanion =
+    safeNonEmpty(params.ctx.COMFORT_OBJECT_NAME, "").length > 0 ||
+    safeNonEmpty(params.ctx.PET_NAME, "").length > 0;
+  if (!hasNamedCompanion && !hasCarryableCompanion) return false;
+
+  const beat = String(params.beat ?? "").toLowerCase();
+  if (params.pageNumber === 1 || params.pageNumber === params.totalPages) return true;
+  if (beat === "intro" || beat === "bond" || beat === "challenge" || beat === "climax" || beat === "resolution") {
+    return true;
+  }
+
+  // Prefer stronger continuity for doudou/pet so the child is not repeatedly framed alone.
+  if (hasCarryableCompanion) {
+    return params.pageNumber % 2 === 1;
+  }
+
+  // Human companions can appear slightly less often to avoid overcrowding each spread.
+  return params.pageNumber % 3 === 0;
+}
+
 export function planPagesFromStory(story: StoryJson, ctx: GenerationContext): PagePlan[] {
   const totalPages = story.book.total_pages;
   const summariesByPage = new Map(
@@ -102,8 +129,12 @@ export function planPagesFromStory(story: StoryJson, ctx: GenerationContext): Pa
     );
     const actionChildMain = sanitizeChildSafe(actionFromBeat(beat));
 
-    const includeCompanion =
-      !!ctx.INCLUSIVE_COMPANION_NAME && (beat === "bond" || beat === "climax" || beat === "resolution");
+    const includeCompanion = shouldIncludeCompanionOnPage({
+      pageNumber: page.page,
+      totalPages,
+      beat,
+      ctx
+    });
     const includeTool =
       !!ctx.MAGICAL_TOOL && (beat === "challenge" || beat === "climax");
 
@@ -151,5 +182,4 @@ export function planPagesFromStory(story: StoryJson, ctx: GenerationContext): Pa
 
   return plans;
 }
-
 

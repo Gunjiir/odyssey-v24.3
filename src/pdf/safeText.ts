@@ -88,7 +88,9 @@ export function truncateNarrativeText(input: string, maxChars: number) {
 }
 
 export function maxCharsForAge(age: number) {
-  if (age <= 5) return 180;
-  if (age <= 8) return 300;
-  return 440;
+  // Premium readability on A4/A5 text pages: keep enough prose to preserve 2-3 paragraphs
+  // and avoid chopped sentences while still preventing layout overflow.
+  if (age <= 5) return 1200;
+  if (age <= 8) return 1500;
+  return 2100;
 }

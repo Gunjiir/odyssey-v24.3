@@ -127,6 +127,7 @@ const envSchema = z
     TEXT_RATE_LIMIT_WINDOW_MS: numFromEnv(60000),
     OPS_JOB_ATTEMPTS: numFromEnv(2),
     OPS_JOB_BACKOFF_MS: numFromEnv(1200000),
+    OPS_AUTO_RECOVERY_ENABLED: boolFromEnv,
     OPS_WORKER_LOCK_DURATION_MS: numFromEnv(1500000),
     OPS_WORKER_STALLED_INTERVAL_MS: numFromEnv(60000),
     OPS_WORKER_MAX_STALLED_COUNT: numFromEnv(1),
@@ -153,11 +154,15 @@ const envSchema = z
       z.number().min(0).max(2).default(0.7)
     ),
     STORY_PROMPT_VERSION: z.enum(["v1", "v2"]).default("v1"),
+    STORY_MULTI_CALL: boolFromEnv,
     LLM_TIMEOUT_MS: numFromEnv(60000),
 
     IMAGE_PROVIDER: z
       .enum(["mock", "dalle", "openai_image", "sd_replicate", "sd_hf", "replicate", "hf"])
       .default("mock"),
+    IMAGE_SCENERY_PROVIDER: z
+      .enum(["mock", "dalle", "openai_image", "sd_replicate", "sd_hf", "replicate", "hf"])
+      .optional(),
     DALLE_API_KEY: z.string().optional(),
     OPENAI_MODEL_IMAGE: z.string().optional(),
     OPENAI_IMAGE_MODEL: z.string().default("gpt-image-1"),
@@ -391,6 +396,7 @@ console.info(
       parseBoolish(process.env.IMAGE_IDENTITY_REPLICATE_ENABLED) ?? false,
     OPS_JOB_ATTEMPTS: env.OPS_JOB_ATTEMPTS,
     OPS_JOB_BACKOFF_MS: env.OPS_JOB_BACKOFF_MS,
+    OPS_AUTO_RECOVERY_ENABLED: env.OPS_AUTO_RECOVERY_ENABLED,
     OPS_WORKER_LOCK_DURATION_MS: env.OPS_WORKER_LOCK_DURATION_MS,
     OPS_WORKER_MAX_STALLED_COUNT: env.OPS_WORKER_MAX_STALLED_COUNT
   })

@@ -74,7 +74,7 @@ const IMAGE_RETRY_ATTEMPTS = 2;
 const COST_GUARD_LIMIT_EUR = 3;
 const COST_REPLICATE_IDENTITY_EUR = 0.35;
 const DEFAULT_SCENERY_COST_EUR = 0.09;
-const MAX_PARALLEL_SPREADS = 6;
+const MAX_PARALLEL_SPREADS = Math.max(1, env.IMAGE_CONCURRENCY ?? 1);
 const METADATA_UPDATE_MAX_RETRIES = 5;
 
 function createPlaceholderPng(): Buffer {
@@ -97,6 +97,10 @@ function normalizeBooleanEnv(value: string | undefined): boolean | null {
   if (raw === "1" || raw === "true" || raw === "yes") return true;
   if (raw === "0" || raw === "false" || raw === "no") return false;
   return null;
+}
+
+function isImageGenerationSkipped(): boolean {
+  return normalizeBooleanEnv(process.env.SKIP_IMAGE_GENERATION) === true;
 }
 
 function extractStatus(err: any): number | null {
@@ -869,6 +873,98 @@ export async function generateImagesForOrder(params: {
       }
       return next;
     });
+  }
+
+  if (isImageGenerationSkipped()) {
+    logPipelineTrace(params.orderId, "SCENERY_SKIP_PLACEHOLDERS", {
+      expectedSpreads,
+      remaining: targets.length
+    });
+    providerUsage.identity = "disabled";
+    providerUsage.scenery = "placeholder";
+    const spreadCheckpoints: SpreadCheckpoint[] = [...existingDoneCheckpoints];
+    for (const page of targets) {
+      const startedAt = Date.now();
+      const placeholderBuffer = createPlaceholderPng();
+      const stored = await uploadImage({
+        orderId: params.orderId,
+        pageNumber: page.pageNumber,
+        buffer: placeholderBuffer,
+        storageKey: toSpreadStorageKey(params.orderId, page.pageNumber)
+      });
+      await saveImageRecord({
+        orderId: params.orderId,
+        pageNumber: page.pageNumber,
+        imageUrl: stored.url,
+        mode: "SCENERY",
+        status: "DONE"
+      });
+      const durationMs = Date.now() - startedAt;
+      providerUsage.spreads.push({
+        pageNumber: page.pageNumber,
+        provider: "placeholder",
+        type: "scenery",
+        ms: durationMs,
+        attempts: 1
+      });
+      const checkpoint: SpreadCheckpoint = {
+        i: page.pageNumber,
+        url: stored.url,
+        provider: "placeholder",
+        doneAt: new Date().toISOString(),
+        attempts: 1,
+        ms: durationMs
+      };
+      spreadCheckpoints.push(checkpoint);
+      await updateOrderMetadataWithRetry(params.orderId, (metadata) =>
+        withSpreadCheckpoint(metadata, {
+          expectedSpreads,
+          checkpoint
+        })
+      );
+      results.push({ pageNumber: page.pageNumber, url: stored.url, provider: "placeholder" });
+      logPipelineTrace(params.orderId, "SPREAD_DONE", {
+        i: page.pageNumber,
+        provider: "placeholder",
+        status: "skip_image_generation"
+      });
+      completed += 1;
+      console.info(
+        JSON.stringify({
+          tag: "[IMAGE_PIPELINE]",
+          pipeline: "V2",
+          orderId: params.orderId,
+          completed,
+          total
+        })
+      );
+    }
+    const identityPackMetadata = {
+      status: "disabled" as const,
+      provider: "disabled" as const,
+      refs: [],
+      createdAt: null
+    };
+    await updateOrderMetadataWithRetry(params.orderId, (metadata) =>
+      withIdentityOps(withIdentityPack(metadata, identityPackMetadata), {
+        identityRequired: false,
+        provider: "disabled",
+        incrementCalls: false
+      })
+    );
+    providerUsage.spreads.sort((a, b) => a.pageNumber - b.pageNumber);
+    providerUsage.used.estimatedCostEur = 0;
+    logPipelineTrace(params.orderId, "SCENERY_DONE", {
+      spreadsDone: spreadCheckpoints.length,
+      expectedSpreads
+    });
+    return {
+      images: results.sort((a, b) => a.pageNumber - b.pageNumber),
+      providerUsage,
+      identityPack: identityPackMetadata,
+      spreadCheckpoints: spreadCheckpoints.sort((a, b) => a.i - b.i),
+      expectedSpreads
+    };
   }
 
   const identityPackResult = await buildIdentityPack({

@@ -1221,6 +1221,27 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         details: { operation: "generate_story" }
       }
     );
+    const storyJsonRawSnapshot = buildStoryJsonRawSnapshot({
+      storyResult,
+      phase: "text",
+      orderId,
+      runId: run.id
+    });
+    await persistStoryJsonRawSnapshot({
+      orderId,
+      runId: run.id,
+      snapshot: storyJsonRawSnapshot
+    });
+    if (
+      storyResult.status === "TEXT_FAILED_RECOVERED" &&
+      String(process.env.STORY_ALLOW_TEMPLATE_FALLBACK ?? "").toLowerCase() !== "true"
+    ) {
+      const err = new Error(
+        "FAILED_QUALITY: template text fallback was used after LLM generation failure/invalid JSON."
+      );
+      (err as any).code = "FAILED_QUALITY";
+      throw err;
+    }
     let story = normalizeStoryOutput(
       assertStoryOutputForInput(storyResult.story, contractInput)
     );
@@ -1526,6 +1547,7 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         status: "QUEUED",
         metadata: {
           ...metadataAfterBackCover,
+          storyJsonRaw: storyJsonRawSnapshot,
           ops: {
             ...(typeof (metadataAfterBackCover as any).ops === "object"
               ? ((metadataAfterBackCover as any).ops as Record<string, unknown>)
@@ -1643,6 +1665,7 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
     console.log("IDENTITY_PROVIDER=replicate enabled=", identityProviderEnabled);
     logStage("IDENTITY STEP", { orderId, stage, enabled: identityProviderEnabled });
       const runV2Pipeline = env.IMAGE_PIPELINE_V2;
+      const skipImageGeneration = isTruthyEnvFlag(process.env.SKIP_IMAGE_GENERATION);
       const sessionRefs = mergeReferenceUrlSets(
         await getSessionReferenceUrls(order.onboardingSessionId),
         extractPhotoUrlsFromMetadata(order)
@@ -1678,7 +1701,7 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       const universe = contractInput.narrative.universeCategory ?? "FOREST";
       const childAvatarRef =
         contractInput.child.avatarDescription ?? contractInput.child.name ?? "child";
-      if (identityRequiredByPhotos) {
+      if (identityRequiredByPhotos && !skipImageGeneration) {
         if (!isReplicateIdentityEnabled()) {
           const err = new Error(
             "IMAGE_IDENTITY_REPLICATE_ENABLED=true is required when identity photos are provided"
@@ -1753,7 +1776,12 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       const replicateIdentityUsedOrReused =
         (pipelineResult.providerUsage.used.replicateIdentityCalls ?? 0) > 0 ||
         pipelineResult.identityPack?.provider === "replicate";
-      if (identityProviderEnabled && identityGeneratedInRun && !replicateIdentityUsedOrReused) {
+      if (
+        !skipImageGeneration &&
+        identityProviderEnabled &&
+        identityGeneratedInRun &&
+        !replicateIdentityUsedOrReused
+      ) {
         const message =
           "Replicate identity provider enabled but no Replicate identity call was made. Check IMAGE_PIPELINE_V2 and identity routing.";
         await safeOpsUpdate("setError", () => setOpsError(orderId, new Error(message), "images"));
@@ -4119,6 +4147,17 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
         continuity.continuityBlock,
         orderId
       );
+      const storyJsonRawSnapshot = buildStoryJsonRawSnapshot({
+        storyResult,
+        phase: "story_regen",
+        orderId,
+        runId: null
+      });
+      await persistStoryJsonRawSnapshot({
+        orderId,
+        runId: null,
+        snapshot: storyJsonRawSnapshot
+      });
       const story = storyResult.story;
       const newStory = normalizeStoryOutput(assertStoryOutputForInput(story, input));
       const existingStory = order.storyJson
@@ -4189,6 +4228,7 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
             ...(order.metadata && typeof order.metadata === "object"
               ? (order.metadata as Record<string, unknown>)
               : {}),
+            storyJsonRaw: storyJsonRawSnapshot,
             qa: qaLoop.qaMetadata
           } as Prisma.InputJsonValue
         }
@@ -4398,6 +4438,74 @@ async function recordRunMetrics(params: {
     }
   });
   return next;
+}
+
+type StoryTextDebugResult = Awaited<ReturnType<typeof generateStoryWithFallback>>;
+
+function buildStoryJsonRawSnapshot(params: {
+  storyResult: StoryTextDebugResult;
+  phase: "text" | "story_regen";
+  orderId: string;
+  runId?: string | null;
+}) {
+  return {
+    schemaVersion: 1,
+    capturedAt: new Date().toISOString(),
+    phase: params.phase,
+    orderId: params.orderId,
+    runId: params.runId ?? null,
+    status: params.storyResult.status,
+    provider: env.LLM_PROVIDER,
+    structuredOutputs: env.LLM_PROVIDER === "openai" ? Boolean(env.LLM_USE_STRUCTURED_OUTPUTS) : false,
+    draftStoryJson: params.storyResult.story as unknown as Record<string, unknown>,
+    llmDebug:
+      params.storyResult.debug && typeof params.storyResult.debug === "object"
+        ? (params.storyResult.debug as Record<string, unknown>)
+        : null
+  } as Record<string, unknown>;
+}
+
+async function persistStoryJsonRawSnapshot(params: {
+  orderId: string;
+  runId?: string | null;
+  snapshot: Record<string, unknown>;
+}) {
+  const currentOrder = await prisma.order.findUnique({
+    where: { id: params.orderId },
+    select: { metadata: true }
+  });
+  const currentMeta =
+    currentOrder?.metadata && typeof currentOrder.metadata === "object"
+      ? ({ ...(currentOrder.metadata as Record<string, unknown>) } as Record<string, unknown>)
+      : {};
+  await prisma.order.update({
+    where: { id: params.orderId },
+    data: {
+      metadata: {
+        ...currentMeta,
+        storyJsonRaw: params.snapshot
+      } as Prisma.InputJsonValue
+    }
+  });
+  if (!params.runId) return;
+  const currentRun = await prisma.generationRun.findUnique({
+    where: { id: params.runId },
+    select: { outputsJson: true }
+  });
+  if (!currentRun) return;
+  const outputs =
+    currentRun.outputsJson && typeof currentRun.outputsJson === "object"
+      ? ({ ...(currentRun.outputsJson as Record<string, unknown>) } as Record<string, unknown>)
+      : {};
+  await prisma.generationRun.update({
+    where: { id: params.runId },
+    data: {
+      outputsJson: {
+        ...outputs,
+        storyJsonRaw: params.snapshot
+      } as Prisma.InputJsonValue
+    }
+  });
 }
 
 function normalizeClosedEnvelope(
@@ -5165,6 +5273,10 @@ async function autoRecoverTextStepLocks() {
 
 function startAutoRecoveryTicker() {
   if (env.NODE_ENV === "test") return;
+  if (env.OPS_AUTO_RECOVERY_ENABLED === false) {
+    console.info(JSON.stringify({ event: "auto_recovery_disabled" }));
+    return;
+  }
   setInterval(() => {
     autoRecoverTextStepLocks().catch((err) => {
       console.error(

@@ -103,8 +103,8 @@ function localePack(locale: string): {
 } {
   if (locale.startsWith("fr")) {
     return {
-      uncertaintyLine: "L'incertitude reste la, et l'enfant avance avec attention.",
-      symbolLine: (symbolName: string) => `${symbolName} reste visible, discret, dans le decor.`,
+      uncertaintyLine: "La peur reste presente, mais l'enfant avance avec attention.",
+      symbolLine: (symbolName: string) => `${symbolName} revient comme un repere discret dans la scene.`,
       failureLine: "La premiere tentative echoue, et l'enfant hesite un instant.",
       decisionLine: "L'enfant decide d'agir, sans attendre un sauvetage exterieur.",
       nuancedEndingLine: "La peur ne disparait pas: elle change de forme et devient gerable.",
@@ -112,8 +112,8 @@ function localePack(locale: string): {
     };
   }
   return {
-    uncertaintyLine: "Uncertainty stays present, and the child keeps moving with care.",
-    symbolLine: (symbolName: string) => `${symbolName} remains visible, quietly anchored in the scene.`,
+    uncertaintyLine: "Fear remains present, but the child keeps moving with care.",
+    symbolLine: (symbolName: string) => `${symbolName} returns as a quiet landmark in the scene.`,
     failureLine: "The first attempt fails, and the child pauses in hesitation.",
     decisionLine: "The child decides to act, without waiting for outside rescue.",
     nuancedEndingLine: "Fear does not vanish; it changes shape and becomes navigable.",
@@ -222,6 +222,101 @@ function applyWordBudget(
     next = trimToWords(next, maxWords);
   }
   return next;
+}
+
+function buildContextualBudgetPadder(params: {
+  locale: string;
+  page: number;
+  storyPageCount: number;
+  symbolName: string;
+  fearAction?: string | null;
+  refugePhrase?: string | null;
+  parentName?: string | null;
+  doudouName?: string | null;
+  animalName?: string | null;
+  universeCue?: string;
+  archetypeAction?: string;
+  passionLines?: { intro: string; utility: string; callback: string }[];
+}): (index: number) => string {
+  const pack = localePack(params.locale);
+  const candidates: string[] = [];
+  const localeFr = params.locale.startsWith("fr");
+  const symbolName = String(params.symbolName ?? "").trim();
+  const fearAction = String(params.fearAction ?? "").trim();
+  const refugePhrase = String(params.refugePhrase ?? "").trim();
+  const universeCue = String(params.universeCue ?? "").trim();
+  const archetypeAction = String(params.archetypeAction ?? "").trim();
+  const hasCompanionCue = Boolean(
+    String(params.doudouName ?? "").trim() ||
+      String(params.animalName ?? "").trim() ||
+      String(params.parentName ?? "").trim()
+  );
+  const stage = (() => {
+    const last = Math.max(1, params.storyPageCount);
+    if (params.page >= normalizePageToStory(23, last)) return "ending";
+    if (params.page >= normalizePageToStory(19, last)) return "climax";
+    if (params.page >= normalizePageToStory(17, last)) return "decision";
+    if (params.page >= normalizePageToStory(11, last)) return "challenge";
+    return "early";
+  })();
+
+  if (fearAction && (stage === "challenge" || stage === "decision" || stage === "climax" || stage === "ending")) {
+    candidates.push(
+      localeFr
+        ? `L'enfant choisit de ${fearAction}, sans se presser.`
+        : `The child chooses to ${fearAction} without rushing.`
+    );
+  }
+  if (archetypeAction) {
+    candidates.push(
+      localeFr
+        ? `Le geste reste concret: l'enfant choisit ${archetypeAction}.`
+        : `The action stays concrete: the child chooses to ${archetypeAction}.`
+    );
+  }
+  if (universeCue) {
+    candidates.push(
+      localeFr
+        ? `Le decor repond par un detail utile: ${universeCue}.`
+        : `The scene answers with a useful detail: ${universeCue}.`
+    );
+  }
+  if (symbolName) {
+    candidates.push(pack.symbolLine(symbolName));
+  }
+  if (hasCompanionCue) {
+    candidates.push(
+      localeFr
+        ? "Un compagnon discret reste present dans la scene, sans prendre toute la place."
+        : "A gentle companion cue stays visible in the scene without taking over the frame."
+    );
+  }
+  if (refugePhrase) {
+    candidates.push(
+      localeFr
+        ? "La phrase de refuge revient en memoire, sans effacer la peur."
+        : "The refuge phrase returns to mind without erasing the fear."
+    );
+  }
+  if (params.passionLines?.length) {
+    const first = params.passionLines[0];
+    if (stage === "early" && first.intro) candidates.push(first.intro);
+    if ((stage === "challenge" || stage === "decision") && first.utility) candidates.push(first.utility);
+    if ((stage === "climax" || stage === "ending") && first.callback) candidates.push(first.callback);
+  }
+  if (stage === "ending") {
+    candidates.push(pack.nuancedEndingLine, pack.subtleOpeningLine);
+  } else if (stage === "decision" || stage === "climax") {
+    candidates.push(pack.decisionLine);
+  } else if (stage === "challenge") {
+    candidates.push(pack.failureLine);
+  }
+  candidates.push(pack.uncertaintyLine);
+
+  const deduped = [...new Set(candidates.map((entry) => ensureEndPunctuation(entry)).filter(Boolean))];
+  const offset = deduped.length ? params.page % deduped.length : 0;
+  return (index: number) =>
+    deduped[(index + offset) % Math.max(1, deduped.length)] ?? pack.uncertaintyLine;
 }
 
 function mergePageEdits(story: StoryOutput, edits: Array<{ page: number; text: string }>): StoryOutput {
@@ -373,16 +468,22 @@ function deterministicRefinePage(params: {
     next = ensureEndPunctuation(`${next} ${pack.subtleOpeningLine}`);
   }
   if (codes.has("FEAR_TRIGGER_MISSING")) {
+    const fallbackFearAction = params.locale.startsWith("fr")
+      ? "compter trois respirations"
+      : "count three calm breaths";
     next = ensureEndPunctuation(
       `${buildFearLine(
         params.locale,
         "failure",
         params.fearTrigger ?? "the scene narrows",
-        params.fearAction ?? "count three calm breaths"
+        params.fearAction ?? fallbackFearAction
       )} ${next}`
     );
   }
   if (codes.has("FEAR_DECISION_ACTION_MISSING")) {
+    const fallbackFearAction = params.locale.startsWith("fr")
+      ? "compter trois respirations"
+      : "count three calm breaths";
     const moment =
       params.page >= normalizePageToStory(19, storyPageCount) &&
       params.page <= normalizePageToStory(22, storyPageCount)
@@ -395,7 +496,7 @@ function deterministicRefinePage(params: {
         params.locale,
         moment,
         params.fearTrigger ?? "the scene narrows",
-        params.fearAction ?? "count three calm breaths"
+        params.fearAction ?? fallbackFearAction
       )} ${next}`
     );
   }
@@ -521,18 +622,21 @@ function deterministicRefinePage(params: {
     profileMax: params.profileMax,
     deltaPercent: params.deltaPercent
   });
-  next = applyWordBudget(next, budget.minWords, budget.maxWords, (idx) => {
-    if (params.page >= 23) {
-      return idx % 2 === 0 ? pack.nuancedEndingLine : pack.subtleOpeningLine;
-    }
-    if (params.page >= 17 && params.page <= 18) {
-      return pack.decisionLine;
-    }
-    if (params.page >= 11 && params.page <= 16) {
-      return pack.failureLine;
-    }
-    return pack.uncertaintyLine;
+  const budgetPad = buildContextualBudgetPadder({
+    locale: params.locale,
+    page: params.page,
+    storyPageCount,
+    symbolName: params.symbolName,
+    fearAction: params.fearAction,
+    refugePhrase,
+    parentName,
+    doudouName,
+    animalName,
+    universeCue: params.universeCue,
+    archetypeAction: params.archetypeAction,
+    passionLines: params.passionLines
   });
+  next = applyWordBudget(next, budget.minWords, budget.maxWords, budgetPad);
 
   if (symbolMustBePresent && !next.toLowerCase().includes(params.symbolName.toLowerCase())) {
     next = ensureEndPunctuation(`${pack.symbolLine(params.symbolName)} ${next}`);
@@ -542,10 +646,12 @@ function deterministicRefinePage(params: {
   }
   if (!next || countWords(next) < Math.min(12, budget.minWords)) {
     const fallbackNarrative = params.locale.startsWith("fr")
-      ? "L'enfant observe, respire, puis avance d'un pas choisi."
-      : "The child watches, breathes, then takes one chosen step.";
+      ? "L'enfant observe, respire, puis choisit un geste concret pour avancer."
+      : "The child watches, breathes, and chooses one concrete action to continue.";
     next = ensureEndPunctuation(`${fallbackNarrative} ${next}`);
-    next = applyWordBudget(next, budget.minWords, budget.maxWords, () => fallbackNarrative);
+    next = applyWordBudget(next, budget.minWords, budget.maxWords, (idx) =>
+      idx === 0 ? fallbackNarrative : budgetPad(idx)
+    );
   }
   return next;
 }
@@ -822,12 +928,26 @@ export async function runRefinePass(params: {
           deltaPercent
         });
         const packed = localePack(locale);
+        const budgetPad = buildContextualBudgetPadder({
+          locale,
+          page: entry.page,
+          storyPageCount,
+          symbolName,
+          fearAction: fearMotif.microActions[0],
+          refugePhrase: normalizedAnchors.refugePhrase ?? null,
+          parentName: normalizedAnchors.parentName ?? null,
+          doudouName: normalizedAnchors.doudouName ?? null,
+          animalName: normalizedAnchors.animalName ?? null,
+          universeCue: universeProfile.sensoryCues[0] ?? universeProfile.recurringObject,
+          archetypeAction: archetypeProfile.microActions[0] ?? archetypeProfile.decisionAction,
+          passionLines
+        });
         const noMeta = sanitizeNarrativeText(replaceBannedPhrases(entry.text, locale), locale).text;
         const bounded = applyWordBudget(
           noMeta || replaceBannedPhrases(entry.text, locale),
           budget.minWords,
           budget.maxWords,
-          (idx) => (idx % 2 === 0 ? packed.uncertaintyLine : packed.symbolLine(symbolName))
+          budgetPad
         );
         const localPageIssues = issuesByPage.get(entry.page) ?? [];
         const reinforced =

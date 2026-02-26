@@ -18,6 +18,33 @@ const FALLBACK_FR_SENTENCES = [
   "Un detail du decor l'aide a mieux comprendre la suite.",
   "La scene se ferme sur une action simple et concrete."
 ];
+const QA_TEMPLATE_SENTENCE_PATTERNS: RegExp[] = [
+  /\bcount three (?:calm )?breaths\b/i,
+  /\bfor avancer\b/i,
+  /\bpour avancer,\s*l'enfant count\b/i,
+  /\bpour avancer,\s*l'enfant\b/i,
+  /\bpour avancer\s+l'enfant\b/i,
+  /\ble geste reste concret:\s*l'enfant choisit avance d'un pas\b/i,
+  /\ble decor repond par un detail utile\b/i,
+  /\bla phrase de refuge revient en memoire,\s*sans effacer la peur\b/i,
+  /\bthe child watches, breathes, then takes one chosen step\b/i
+];
+const BROKEN_PLACEHOLDER_SENTENCE_PATTERNS: RegExp[] = [
+  /"\s*,\s*murmure\s*,/i,
+  /\b(?:Le|La|Les)\s*(?:,|\.)/i,
+  /\b(?:Le|La)\s+(?:scintille|brille|guide|revient|reste)\b/i,
+  /\bdeclencheur revient\s*:/i,
+  /\bse concentre sur le\s*,/i,
+  /\bsur le au loin\b/i,
+  /^\s*[a-zà-ÿ-]+\s+revient comme un repere discret\.\s*$/iu,
+  /^\s*[a-zà-ÿ-]+\s+[a-zà-ÿ-]+\s+[A-ZÀ-Ý][\p{L}'-]+\s+/u,
+  /\breste l[aà],?\s+sans un mot\b/i,
+  /\bdu\s*(?:,|\.)/i,
+  /\bde la\s*(?:,|\.)/i,
+  /\bde l'\s*(?:,|\.)/i,
+  /\bson doudou,\s*,/i,
+  /\bles souvenirs de l'accompagnent\b/i
+];
 const STRUCTURAL_PLACEHOLDER_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   { pattern: /\ble\s+heros\b/gi, replacement: "l'enfant" },
   {
@@ -55,6 +82,52 @@ function splitSentences(text: string): string[] {
     .split(/(?<=[.!?])\s+|\n+/)
     .map((sentence) => sentence.trim())
     .filter(Boolean);
+}
+
+function normalizeSentenceKey(sentence: string): string {
+  return String(sentence ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[*"“”«»]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function stripTemplateAndBrokenSentences(text: string, locale: string): string {
+  const paragraphs = String(text ?? "")
+    .replace(/\r\n/g, "\n")
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const cleanedParagraphs = paragraphs
+    .map((paragraph) => {
+      const sentences = splitSentences(paragraph);
+      const kept = sentences.filter((sentence) => {
+        const value = String(sentence ?? "").trim();
+        if (!value) return false;
+        if (QA_TEMPLATE_SENTENCE_PATTERNS.some((pattern) => pattern.test(value))) return false;
+        if (BROKEN_PLACEHOLDER_SENTENCE_PATTERNS.some((pattern) => pattern.test(value))) return false;
+        if (isFrenchLocale(locale) && /\bcount three\b/i.test(value)) return false;
+        const key = normalizeSentenceKey(value);
+        if (!key) return false;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      return kept.join(" ").trim();
+    })
+    .filter(Boolean);
+  if (cleanedParagraphs.length) return cleanedParagraphs.join("\n\n");
+  const fallbackSentences = splitSentences(String(text ?? "")).filter((sentence) => {
+    const value = String(sentence ?? "").trim();
+    if (!value) return false;
+    if (QA_TEMPLATE_SENTENCE_PATTERNS.some((pattern) => pattern.test(value))) return false;
+    if (BROKEN_PLACEHOLDER_SENTENCE_PATTERNS.some((pattern) => pattern.test(value))) return false;
+    return true;
+  });
+  return fallbackSentences.join(" ").trim();
 }
 
 function stripBadgeWording(text: string): string {
@@ -103,25 +176,30 @@ function buildParagraphs(sentences: string[], targetCount: number): string[] {
   return paragraphs.slice(0, 3);
 }
 
-function enforcePageParagraphs(rawText: string, locale: string): string {
-  const normalizedRaw = stripStructuralPlaceholders(
-    String(rawText ?? "").replace(/\r\n/g, "\n").trim()
+function enforcePageParagraphs(rawText: string, locale: string, targetParagraphs?: number): string {
+  const safeTarget = Math.max(2, Math.min(3, Math.trunc(targetParagraphs || 2)));
+  const normalizedRaw = stripTemplateAndBrokenSentences(
+    stripStructuralPlaceholders(String(rawText ?? "").replace(/\r\n/g, "\n").trim()),
+    locale
   );
   const explicitParagraphs = normalizedRaw
     .split(/\n{2,}/)
+    .map((paragraph) => stripTemplateAndBrokenSentences(paragraph, locale))
     .map((paragraph) => sanitizeNarrativeText(paragraph, locale).text)
     .map((paragraph) => stripStructuralPlaceholders(paragraph))
     .map((paragraph) => stripBadgeWording(paragraph))
     .map((paragraph) => paragraph.trim())
     .filter(Boolean);
 
-  const shouldKeepExplicit = explicitParagraphs.length >= 2 && explicitParagraphs.length <= 3;
+  const shouldKeepExplicit = explicitParagraphs.length === safeTarget;
 
   let paragraphs = shouldKeepExplicit
     ? explicitParagraphs
     : (() => {
         const sanitized = stripStructuralPlaceholders(
-          stripBadgeWording(sanitizeNarrativeText(normalizedRaw, locale).text)
+          stripBadgeWording(
+            stripTemplateAndBrokenSentences(sanitizeNarrativeText(normalizedRaw, locale).text, locale)
+          )
         );
         let sentences = splitSentences(sanitized);
         if (isFrenchLocale(locale)) {
@@ -130,11 +208,11 @@ function enforcePageParagraphs(rawText: string, locale: string): string {
         if (!sentences.length) {
           sentences = [...FALLBACK_FR_SENTENCES];
         }
-        const targetCount = sentences.length >= 5 ? 3 : 2;
-        return buildParagraphs(sentences, targetCount);
+        return buildParagraphs(sentences, safeTarget);
       })();
 
   paragraphs = paragraphs
+    .map((paragraph) => stripTemplateAndBrokenSentences(paragraph, locale))
     .map((paragraph) => stripStructuralPlaceholders(paragraph))
     .map((paragraph) => stripBadgeWording(paragraph))
     .map((paragraph) => paragraph.replace(/\s+/g, " ").trim())
@@ -158,10 +236,12 @@ function enforcePageParagraphs(rawText: string, locale: string): string {
 
 export function normalizeStoryOutput(story: StoryOutput): StoryOutput {
   const locale = String((story as any)?.locale ?? "fr");
+  const heroAge = Number((story as any)?.hero?.age ?? NaN);
+  const targetParagraphs = Number.isFinite(heroAge) && heroAge <= 6 ? 2 : 3;
   const pages: Page[] = Array.isArray(story.pages)
     ? story.pages.map((page) => {
         const rawText = normalizeString((page as any).text);
-        const normalizedText = enforcePageParagraphs(rawText, locale);
+        const normalizedText = enforcePageParagraphs(rawText, locale, targetParagraphs);
         return {
           ...page,
           text: normalizedText || rawText,

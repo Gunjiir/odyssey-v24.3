@@ -37,6 +37,22 @@ export type PromptContext = {
   extraConstraints?: string[] | null;
 };
 
+const MUST_INCLUDE_ENUM_TOKENS = [
+  "HERO",
+  "COMFORT_OBJECT",
+  "PET",
+  "INCLUSIVE_COMPANION",
+  "MAGICAL_TOOL",
+  "AURA_GLOW",
+  "MAGIC_SYMBOL",
+  "FEAR_CUE",
+  "FINAL_BADGE",
+  "UNIVERSE_FEATURE",
+  "PASSION_1_CUE",
+  "PASSION_2_CUE",
+  "PARENT_PHRASE_REFUGE_MOMENT"
+] as const;
+
 function safe(value: string | null | undefined, fallback = "(none)"): string {
   const trimmed = String(value ?? "").trim();
   return trimmed.length ? trimmed : fallback;
@@ -108,6 +124,15 @@ function buildPageShapeRule(context: PromptContext): string {
     'pages[].text must be 2-3 short paragraphs separated by "\\n\\n".',
     "Age-aware target word counts per page: ages 3-6 => 110-150 words; ages 7-9 => 160-220 words; HEROIQUE (typically 10-12) => 250-300 words.",
     `For this request, target ${target.min}-${target.max} words per page.`
+  ].join(" ");
+}
+
+function buildMustIncludeEnumRule(): string {
+  return [
+    "For page_summaries[].must_include, use ONLY enum tags from this allowlist:",
+    MUST_INCLUDE_ENUM_TOKENS.join(", "),
+    "Do not output free-text nouns or objects in must_include (bad examples: lanterne, grotte, tempete, tresor).",
+    "Translate concrete objects/ideas into the closest enum tag."
   ].join(" ");
 }
 
@@ -240,6 +265,13 @@ export function buildBaseSpec(context: PromptContext): PromptSpec {
       locale.startsWith("fr")
         ? "French-only narrative output. Forbid leakage tokens: Nearby, The rhythm, softens, steadily."
         : "Output must stay strictly in the requested locale.",
+      { prodKeep: true }
+    ),
+    section(
+      "must_include_enum_rule",
+      "core",
+      145,
+      buildMustIncludeEnumRule(),
       { prodKeep: true }
     ),
     section(

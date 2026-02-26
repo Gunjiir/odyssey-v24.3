@@ -124,6 +124,30 @@ const DOUBT_MARKERS = [
   "veut arreter"
 ];
 
+const HESITATION_MARKERS = [
+  "give up",
+  "wanted to stop",
+  "wants to stop",
+  "hesitated",
+  "step back",
+  "abandonner",
+  "renoncer",
+  "hesite",
+  "h\u00e9site",
+  "veut arreter"
+];
+
+const FAILED_ATTEMPT_MARKERS = [
+  "first attempt fails",
+  "failed attempt",
+  "the plan falls apart",
+  "premiere tentative echoue",
+  "premi\u00e8re tentative \u00e9choue",
+  "tentative echoue",
+  "tentative \u00e9choue",
+  "plan se defait"
+];
+
 const RESOLUTION_MARKERS = [
   "problem solved",
   "everything was fine",
@@ -135,6 +159,15 @@ const RESOLUTION_MARKERS = [
 ];
 
 const DECISION_MARKERS = ["decides to act", "chooses to act", "decide d'agir", "choisit d'agir"];
+
+const BANNED_REASSURANCE_PATTERNS: RegExp[] = [
+  /\bn'aie pas peur\b/gi,
+  /\bne t'?inqui(?:e|\u00e8)te pas\b/gi,
+  /\btout ira bien\b/gi,
+  /\beverything will be fine\b/gi,
+  /\bdon'?t worry,?\s*everything is fine\b/gi,
+  /\bdo not worry,?\s*everything is fine\b/gi
+];
 
 function toSafeInt(value: number, fallback: number) {
   return Number.isFinite(value) ? Math.trunc(value) : fallback;
@@ -277,6 +310,36 @@ function includesAny(text: string, markers: string[]) {
 function includesAnyPhrase(text: string, phrases: string[]) {
   const normalized = String(text ?? "").toLowerCase();
   return phrases.some((phrase) => normalized.includes(String(phrase ?? "").toLowerCase()));
+}
+
+function replaceBannedReassurance(text: string, locale: string) {
+  let next = String(text ?? "");
+  const replacement = locale.startsWith("fr")
+    ? "l'incertitude reste, et l'enfant avance avec soin"
+    : "uncertainty remains, and the child keeps moving with care";
+  for (const pattern of BANNED_REASSURANCE_PATTERNS) {
+    next = next.replace(pattern, replacement);
+  }
+  return normalizeSpaces(next);
+}
+
+function buildSymbolInsertionLine(params: {
+  locale: string;
+  symbol: string;
+  kind: "obstacle" | "direction";
+}) {
+  const symbol = params.symbol.trim();
+  if (!symbol) return "";
+  if (params.locale.startsWith("fr")) {
+    if (params.kind === "direction") {
+      return `Une forme de ${symbol} reste visible au loin.`;
+    }
+    return `Une forme de ${symbol} apparait, silencieuse.`;
+  }
+  if (params.kind === "direction") {
+    return `A shape like ${symbol} stays visible in the distance.`;
+  }
+  return `A shape like ${symbol} appears, quiet and present.`;
 }
 
 function buildFearMomentLine(params: {
@@ -426,7 +489,7 @@ function resolveLocale(input: GenerationInputV1) {
   return String(input.languages.primary ?? "fr").toLowerCase();
 }
 
-function resolveCentralSymbol(input: GenerationInputV1) {
+export function resolveCentralSymbol(input: GenerationInputV1) {
   return generateCentralSymbol({
     universeId: input.narrative.universeCategory,
     challengeId: input.fear.toSolve,
@@ -884,6 +947,14 @@ export function validateStoryEngineV2(
   const symbolPair = resolveSymbolPair(symbol);
   const obstacleSymbolLower = symbolPair.obstacle.toLowerCase();
   const directionSymbolLower = symbolPair.direction.toLowerCase();
+  const obstacleTokens = [
+    obstacleSymbolLower,
+    ...symbolPair.alternates.map((token) => token.toLowerCase())
+  ].filter(Boolean);
+  const directionTokens = [
+    directionSymbolLower,
+    ...symbolPair.alternates.map((token) => token.toLowerCase())
+  ].filter(Boolean);
   const endingSymbolTokens = [symbolPair.direction, ...symbolPair.alternates]
     .map((token) => token.toLowerCase())
     .filter(Boolean);
@@ -934,10 +1005,10 @@ export function validateStoryEngineV2(
     const lowerText = String(page.text ?? "").toLowerCase();
     const expectsObstacle = symbolPair.obstaclePages.includes(entry.page);
     const expectsDirection = symbolPair.directionPages.includes(entry.page);
-    if (expectsObstacle && !lowerText.includes(obstacleSymbolLower)) {
+    if (expectsObstacle && !obstacleTokens.some((token) => lowerText.includes(token))) {
       errors.push(`page ${entry.page} must include obstacle symbol ${symbolPair.obstacle}`);
     }
-    if (expectsDirection && !lowerText.includes(directionSymbolLower)) {
+    if (expectsDirection && !directionTokens.some((token) => lowerText.includes(token))) {
       errors.push(`page ${entry.page} must include direction symbol ${symbolPair.direction}`);
     }
   }
@@ -1045,6 +1116,170 @@ export function validateStoryEngineV2(
     underMinPages,
     overMaxPages,
     depthIssues: depthIssues.map((issue) => issue.code)
+  };
+}
+
+export function applyStoryEngineV2SoftFixes(
+  story: StoryOutput,
+  input: GenerationInputV1
+): { story: StoryOutput; applied: string[] } {
+  const applied: string[] = [];
+  const locale = resolveLocale(input);
+  const profile = ageProfile(input.child.age);
+  const pack = localePack(locale);
+  const symbol = resolveCentralSymbol(input);
+  const symbolPair = resolveSymbolPair(symbol);
+  const outline = getStrictOutline24(
+    story.climax_pages.length || input.book.climaxPagesCount,
+    symbol
+  );
+  const obstacleTokens = [
+    symbolPair.obstacle.toLowerCase(),
+    ...symbolPair.alternates.map((token) => token.toLowerCase())
+  ].filter(Boolean);
+  const directionTokens = [
+    symbolPair.direction.toLowerCase(),
+    ...symbolPair.alternates.map((token) => token.toLowerCase())
+  ].filter(Boolean);
+
+  const pages = story.pages.map((page) => ({ ...page }));
+  const summaries = story.page_summaries.map((summary) => ({ ...summary }));
+
+  for (const entry of outline) {
+    const pageIndex = entry.page - 1;
+    const page = pages[pageIndex];
+    if (!page) continue;
+
+    if (page.beat_tag !== entry.beatTag) {
+      page.beat_tag = entry.beatTag;
+      applied.push(`beat_tag:p${entry.page}`);
+    }
+
+    if (page.text) {
+      const cleaned = replaceBannedReassurance(page.text, locale);
+      if (cleaned !== normalizeSpaces(page.text)) {
+        page.text = cleaned;
+        applied.push(`reassurance:p${entry.page}`);
+      }
+    }
+
+    const lowerText = String(page.text ?? "").toLowerCase();
+    const expectsObstacle = symbolPair.obstaclePages.includes(entry.page);
+    const expectsDirection = symbolPair.directionPages.includes(entry.page);
+    if (expectsObstacle && !obstacleTokens.some((token) => lowerText.includes(token))) {
+      const insertion = buildSymbolInsertionLine({
+        locale,
+        symbol: symbolPair.obstacle,
+        kind: "obstacle"
+      });
+      if (insertion) {
+        const budget = Math.max(0, profile.maxWordsPerSpread - 6);
+        if (countWords(page.text ?? "") > budget) {
+          page.text = trimToWordCount(page.text ?? "", budget);
+        }
+        page.text = ensureTerminalPunctuation(`${page.text ?? ""} ${insertion}`);
+        if (!String(page.text ?? "").toLowerCase().includes(symbolPair.obstacle.toLowerCase())) {
+          page.text = ensureTerminalPunctuation(`${page.text ?? ""} ${insertion}`);
+        }
+        applied.push(`symbol_obstacle:p${entry.page}`);
+      }
+    }
+    if (expectsDirection && !directionTokens.some((token) => lowerText.includes(token))) {
+      const insertion = buildSymbolInsertionLine({
+        locale,
+        symbol: symbolPair.direction,
+        kind: "direction"
+      });
+      if (insertion) {
+        const budget = Math.max(0, profile.maxWordsPerSpread - 6);
+        if (countWords(page.text ?? "") > budget) {
+          page.text = trimToWordCount(page.text ?? "", budget);
+        }
+        page.text = ensureTerminalPunctuation(`${page.text ?? ""} ${insertion}`);
+        if (!String(page.text ?? "").toLowerCase().includes(symbolPair.direction.toLowerCase())) {
+          page.text = ensureTerminalPunctuation(`${page.text ?? ""} ${insertion}`);
+        }
+        applied.push(`symbol_direction:p${entry.page}`);
+      }
+    }
+
+    if (page.text) {
+      const words = countWords(page.text);
+      if (words > profile.maxWordsPerSpread) {
+        page.text = trimToWordCount(page.text, profile.maxWordsPerSpread);
+        applied.push(`trimmed:p${entry.page}`);
+      }
+    }
+  }
+
+  for (const entry of outline) {
+    const summaryIndex = entry.page - 1;
+    const summary = summaries[summaryIndex];
+    if (!summary) continue;
+    if (summary.beat_tag !== entry.beatTag) {
+      summary.beat_tag = entry.beatTag;
+      applied.push(`summary_beat_tag:p${entry.page}`);
+    }
+  }
+
+  const doubtPages = pages.filter((page) => page.page >= 7 && page.page <= 9);
+  if (doubtPages.length) {
+    const hasHesitation = doubtPages.some((page) =>
+      includesAny(String(page.text ?? ""), HESITATION_MARKERS)
+    );
+    const hasFailedAttempt = doubtPages.some((page) =>
+      includesAny(String(page.text ?? ""), FAILED_ATTEMPT_MARKERS)
+    );
+    if (!hasFailedAttempt) {
+      const target = pages.find((page) => page.page === 7) ?? doubtPages[0];
+      if (target) {
+        const base = normalizeSpaces(String(target.text ?? ""));
+        let next = base ? `${base} ${pack.failedAttempt}` : pack.failedAttempt;
+        next = ensureTerminalPunctuation(next);
+        if (countWords(next) > profile.maxWordsPerSpread) {
+          next = trimToWordCount(next, profile.maxWordsPerSpread);
+        }
+        target.text = next;
+        applied.push(`failed_attempt:p${target.page}`);
+      }
+    }
+    if (!hasHesitation) {
+      const target = pages.find((page) => page.page === 9) ?? doubtPages[doubtPages.length - 1];
+      if (target) {
+        const base = normalizeSpaces(String(target.text ?? ""));
+        let next = base ? `${base} ${pack.hesitation}` : pack.hesitation;
+        next = ensureTerminalPunctuation(next);
+        if (countWords(next) > profile.maxWordsPerSpread) {
+          next = trimToWordCount(next, profile.maxWordsPerSpread);
+        }
+        target.text = next;
+        applied.push(`hesitation:p${target.page}`);
+      }
+    }
+  }
+
+  // Fallback safety: if any page lacks a valid beat_tag, set by outline index.
+  outline.forEach((entry, idx) => {
+    const page = pages[idx];
+    if (!page) return;
+    if (!page.beat_tag || page.beat_tag !== entry.beatTag) {
+      page.beat_tag = entry.beatTag;
+      applied.push(`beat_tag_index:p${entry.page}`);
+    }
+    const summary = summaries[idx];
+    if (summary && summary.beat_tag !== entry.beatTag) {
+      summary.beat_tag = entry.beatTag;
+      applied.push(`summary_beat_tag_index:p${entry.page}`);
+    }
+  });
+
+  return {
+    story: {
+      ...story,
+      pages,
+      page_summaries: summaries
+    },
+    applied
   };
 }
 
@@ -1389,6 +1624,18 @@ export function enforceStoryEngineV2(story: StoryOutput, input: GenerationInputV
       text = ensureTerminalPunctuation(`${baseText} ${pinnedText}`);
       if (includeParentName) parentNameMentions += 1;
       if (refugeKind) refugeMentions += 1;
+    }
+
+    if (entry.narrativeBeat === "NUANCED_RESOLUTION") {
+      if (!/another dawn|autre aube|tomorrow|demain/i.test(text)) {
+        const openingWords = countWords(pack.subtleOpening);
+        const maxBaseWords = Math.max(1, profile.maxWordsPerSpread - openingWords);
+        let baseText = text;
+        if (countWords(baseText) > maxBaseWords) {
+          baseText = trimToWordCount(baseText, maxBaseWords);
+        }
+        text = ensureTerminalPunctuation(`${baseText} ${pack.subtleOpening}`);
+      }
     }
 
     return {

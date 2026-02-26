@@ -51,6 +51,13 @@ export function buildTextJobId(params: {
   if (suffix) {
     return `order:${params.orderId}:${suffix}`;
   }
+  const runId =
+    typeof params.runId === "string" && params.runId.trim().length > 0
+      ? params.runId.trim()
+      : null;
+  if (runId) {
+    return `order:${params.orderId}:run:${runId}`;
+  }
   return `order:${params.orderId}`;
 }
 

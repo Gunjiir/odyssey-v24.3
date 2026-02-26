@@ -98,7 +98,8 @@ export async function generateBookPdf(params: {
     qrUrl: params.qrUrl ?? null,
     padToMultipleOf: 4,
     padToTotalPages: params.totalPages,
-    locale: params.locale ?? "fr"
+    locale: params.locale ?? "fr",
+    childAge: params.childAge ?? null
   });
   console.log(
     JSON.stringify({
