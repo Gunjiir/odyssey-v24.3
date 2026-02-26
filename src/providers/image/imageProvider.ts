@@ -96,11 +96,17 @@ class SdxlIpAdapterProvider implements ImageProvider {
   name = "replicate";
   private readonly generator: ReplicateImageGenerator;
 
-  constructor(apiToken: string, model: string, mapping?: Partial<ReplicateMapping>) {
+  constructor(
+    apiToken: string,
+    model: string,
+    mapping?: Partial<ReplicateMapping>,
+    referenceDeployment?: string
+  ) {
     this.generator = new ReplicateImageGenerator({
       apiToken,
       baseModel: model,
       referenceModel: model,
+      referenceDeployment,
       timeoutMs: 120000,
       mapping
     });
@@ -152,7 +158,13 @@ export function createIdentityProvider(): ImageProvider {
   if (!model) {
     throw new Error("REPLICATE_MODEL missing (identity provider cannot run)");
   }
+  const referenceDeployment = process.env.REPLICATE_IDENTITY_DEPLOYMENT;
   return withGovernor(
-    new SdxlIpAdapterProvider(env.REPLICATE_API_TOKEN ?? "", model, parseReplicateMapping())
+    new SdxlIpAdapterProvider(
+      env.REPLICATE_API_TOKEN ?? "",
+      model,
+      parseReplicateMapping(),
+      referenceDeployment
+    )
   );
 }

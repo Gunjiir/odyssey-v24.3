@@ -468,6 +468,35 @@ function shouldUseDeterministicQaMode() {
   return env.NODE_ENV === "test" || env.ODYSSEY_SIM_MODE || env.LLM_PROVIDER === "mock";
 }
 
+function isTruthyEnvFlag(value: string | undefined): boolean {
+  const normalized = String(value ?? "")
+    .trim()
+    .toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
+}
+
+function shouldRequireQaFinalOk() {
+  if (env.NODE_ENV === "test") return false;
+  return !isTruthyEnvFlag(process.env.STORY_QA_ALLOW_BEST_EFFORT);
+}
+
+function assertQaFinalOkOrThrow(params: {
+  orderId: string;
+  phase: "story" | "story_regen";
+  qaLoop: { finalValidation: { ok: boolean; issues: Array<{ code: string; page: number }> } };
+}) {
+  if (params.qaLoop.finalValidation.ok || !shouldRequireQaFinalOk()) return;
+  const issueTags = params.qaLoop.finalValidation.issues
+    .slice(0, 8)
+    .map((issue) => `${issue.code}@${issue.page}`);
+  const err = new Error(
+    `FAILED_QUALITY: QA final validation failed (${params.phase})` +
+      (issueTags.length ? ` [${issueTags.join(", ")}]` : "")
+  );
+  (err as any).code = "FAILED_QUALITY";
+  throw err;
+}
+
 function createQaLlmProvider(): LLMProvider | undefined {
   if (shouldUseDeterministicQaMode()) return undefined;
   return createLLMProvider({
@@ -1303,6 +1332,7 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         })
       );
     }
+    assertQaFinalOkOrThrow({ orderId, phase: "story", qaLoop });
     const bumpUsed = storyResult.variation.bumpUsed ?? 0;
     const finalVariationPack =
       bumpUsed > 0
@@ -1338,6 +1368,24 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       ...story,
       title: coverMeta.storyTitle
     } as any);
+    const storyStructuralViolations = findPdfStructuralViolations(normalizeStoryPages(storyFinal as any));
+    if (storyStructuralViolations.length > 0) {
+      const first = storyStructuralViolations[0];
+      if (shouldRequireQaFinalOk()) {
+        const qualityErr = new Error(
+          `FAILED_QUALITY: structural placeholder detected after text QA (page=${first.page}, pattern=${first.pattern}).`
+        );
+        (qualityErr as any).code = "FAILED_QUALITY";
+        throw qualityErr;
+      }
+      console.warn(
+        JSON.stringify({
+          event: "story_structural_placeholder_best_effort",
+          orderId,
+          violations: storyStructuralViolations.slice(0, 8)
+        })
+      );
+    }
     const imagePrompts = env.IMAGE_PIPELINE_V2
       ? null
       : await withRetry(
@@ -1595,7 +1643,10 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
     console.log("IDENTITY_PROVIDER=replicate enabled=", identityProviderEnabled);
     logStage("IDENTITY STEP", { orderId, stage, enabled: identityProviderEnabled });
       const runV2Pipeline = env.IMAGE_PIPELINE_V2;
-      const sessionRefs = await getSessionReferenceUrls(order.onboardingSessionId);
+      const sessionRefs = mergeReferenceUrlSets(
+        await getSessionReferenceUrls(order.onboardingSessionId),
+        extractPhotoUrlsFromMetadata(order)
+      );
       const identityMarkersPresent = hasIdentityPhotoMarkers(order);
       const identityRequiredByPhotos = hasIdentityPhotos(order, sessionRefs);
       if (identityMarkersPresent && !identityRequiredByPhotos) {
@@ -1814,6 +1865,9 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       const generationContext = buildGenerationContext(contractInput);
       const pagePlans = planPagesFromStory(story, generationContext);
       const planByPage = new Map(pagePlans.map((plan) => [plan.pageNumber, plan]));
+      const storyTextByPage = new Map(
+        story.pages.map((storyPage) => [storyPage.page, typeof storyPage.text === "string" ? storyPage.text : ""])
+      );
 
       const assets = (order.assetsJson ?? {}) as AssetRefs;
       const identityRefs = Array.isArray(imagePrompts.identity?.reference_assets)
@@ -1847,6 +1901,7 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
           continue;
         }
       }
+      const metadataRefUrls = extractPhotoUrlsFromMetadata(order);
 
       if (identityRequiredByPhotos) {
         if (!isReplicateIdentityEnabled()) {
@@ -1868,31 +1923,47 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         parentRefs: assets.style_refs,
         comfortObjectRef: assets.comfort_object_ref
       });
-      if (sessionRefs.childPhotoUrls.length || identityChildUrls.length) {
+      if (
+        sessionRefs.childPhotoUrls.length ||
+        identityChildUrls.length ||
+        metadataRefUrls.childPhotoUrls.length
+      ) {
         groupedRefs.childFaceUrls = [
           ...(groupedRefs.childFaceUrls ?? []),
           ...sessionRefs.childPhotoUrls,
-          ...identityChildUrls
+          ...identityChildUrls,
+          ...metadataRefUrls.childPhotoUrls
         ];
       }
-      if (sessionRefs.parentPhotoUrls.length || identityParentUrls.length) {
+      if (
+        sessionRefs.parentPhotoUrls.length ||
+        identityParentUrls.length ||
+        metadataRefUrls.parentPhotoUrls.length
+      ) {
         groupedRefs.parentFaceUrls = [
           ...(groupedRefs.parentFaceUrls ?? []),
           ...sessionRefs.parentPhotoUrls,
-          ...identityParentUrls
+          ...identityParentUrls,
+          ...metadataRefUrls.parentPhotoUrls
         ];
       }
-      if (sessionRefs.comfortObjectUrls.length || identityComfortUrls.length) {
+      if (
+        sessionRefs.comfortObjectUrls.length ||
+        identityComfortUrls.length ||
+        metadataRefUrls.comfortObjectUrls.length
+      ) {
         groupedRefs.comfortObjectUrls = [
           ...(groupedRefs.comfortObjectUrls ?? []),
           ...sessionRefs.comfortObjectUrls,
-          ...identityComfortUrls
+          ...identityComfortUrls,
+          ...metadataRefUrls.comfortObjectUrls
         ];
       }
-      if (sessionRefs.petPhotoUrls.length) {
+      if (sessionRefs.petPhotoUrls.length || metadataRefUrls.petPhotoUrls.length) {
         groupedRefs.comfortObjectUrls = [
           ...(groupedRefs.comfortObjectUrls ?? []),
-          ...sessionRefs.petPhotoUrls
+          ...sessionRefs.petPhotoUrls,
+          ...metadataRefUrls.petPhotoUrls
         ];
       }
 
@@ -2067,13 +2138,23 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
             : identityProviderEnabled
             ? identityProvider
             : sceneryProvider;
+        const pagePlan = planByPage.get(page.page);
+        const storyText = storyTextByPage.get(page.page) ?? "";
         const primaryPromptPackage = buildSceneryPrompt({
           provider: primaryProvider.name,
           mode,
           identitySpec,
           directive,
           universeProfile,
-          childName: contractInput.child.name
+          childName: contractInput.child.name,
+          storyText,
+          sceneDescription: pagePlan?.descriptionScenePage,
+          actionHint: pagePlan?.actionChildMain,
+          companionName: contractInput.inclusion.companionName,
+          comfortObjectName: contractInput.anchors.comfortObject.name,
+          petName: contractInput.anchors.pet.name,
+          parentName: contractInput.anchors.parent.name,
+          includeCompanion: pagePlan?.includeCompanion ?? false
         });
         const fallbackPromptPackage = buildSceneryPrompt({
           provider: fallbackProvider.name,
@@ -2081,7 +2162,15 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
           identitySpec,
           directive,
           universeProfile,
-          childName: contractInput.child.name
+          childName: contractInput.child.name,
+          storyText,
+          sceneDescription: pagePlan?.descriptionScenePage,
+          actionHint: pagePlan?.actionChildMain,
+          companionName: contractInput.inclusion.companionName,
+          comfortObjectName: contractInput.anchors.comfortObject.name,
+          petName: contractInput.anchors.pet.name,
+          parentName: contractInput.anchors.parent.name,
+          includeCompanion: pagePlan?.includeCompanion ?? false
         });
         const renderedPrompt = primaryPromptPackage.prompt;
         const renderedNegativePrompt =
@@ -2824,11 +2913,20 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
     const structuralViolations = findPdfStructuralViolations(storyPagesForPdf);
     if (structuralViolations.length > 0) {
       const first = structuralViolations[0];
-      const qualityErr = new Error(
-        `FAILED_QUALITY: structural placeholder detected in storyFinal (page=${first.page}, pattern=${first.pattern}). Ensure refined storyFinal is persisted to storyJson before PDF.`
+      if (shouldRequireQaFinalOk()) {
+        const qualityErr = new Error(
+          `FAILED_QUALITY: structural placeholder detected in storyFinal (page=${first.page}, pattern=${first.pattern}). Ensure refined storyFinal is persisted to storyJson before PDF.`
+        );
+        (qualityErr as any).code = "FAILED_QUALITY";
+        throw qualityErr;
+      }
+      console.warn(
+        JSON.stringify({
+          event: "pdf_story_structural_placeholder_best_effort",
+          orderId,
+          violations: structuralViolations.slice(0, 8)
+        })
       );
-      (qualityErr as any).code = "FAILED_QUALITY";
-      throw qualityErr;
     }
     const localBase =
       env.STORAGE_PUBLIC_BASE_URL || env.APP_BASE_URL || `http://localhost:${env.PORT}`;
@@ -2942,6 +3040,75 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       storySource.metaVersion ?? "unknown"
     );
     console.log("PDF_PAGE1_PREVIEW order=", orderId, "text=", storySource.page1Preview);
+    try {
+      const pdfRenderInput = {
+        orderId,
+        stage,
+        source: {
+          field: storySource.sourceField,
+          keys: storySource.sourceKeys,
+          metaVersion: storySource.metaVersion ?? null
+        },
+        renderer: {
+          title:
+            sanitizeStoryTitle(
+              typeof (storySource.story as any)?.title === "string"
+                ? (storySource.story as any).title
+                : ""
+            ) || buildFallbackStoryTitle(contractInput),
+          childAge: contractInput.child.age,
+          totalPages: targetBookPages,
+          locale: contractInput.languages.primary ?? "fr",
+          qrUrl: order.qrUrl ?? null
+        },
+        storyPages: storyPagesForPdf.map((page) => ({
+          page: typeof (page as any)?.page === "number" ? (page as any).page : null,
+          text: typeof (page as any)?.text === "string" ? (page as any).text : "",
+          textChars:
+            typeof (page as any)?.text === "string" ? String((page as any).text).length : 0
+        })),
+        imageResults: imagePrecheck.normalizedResults.map((item) => ({
+          page: typeof (item as any)?.page === "number" ? (item as any).page : null,
+          url: typeof (item as any)?.url === "string" ? (item as any).url : null
+        }))
+      };
+      console.log(
+        JSON.stringify({
+          event: "PDF_RENDER_PAYLOAD_SUMMARY",
+          orderId,
+          stage,
+          storyPages: pdfRenderInput.storyPages.length,
+          imageResults: pdfRenderInput.imageResults.length,
+          firstPageChars: pdfRenderInput.storyPages[0]?.textChars ?? 0,
+          lastPageChars:
+            pdfRenderInput.storyPages[pdfRenderInput.storyPages.length - 1]?.textChars ?? 0
+        })
+      );
+      if (env.NODE_ENV !== "production") {
+        const debugPayloadBuffer = Buffer.from(JSON.stringify(pdfRenderInput, null, 2), "utf8");
+        const debugStored = await storage.saveBuffer({
+          buffer: debugPayloadBuffer,
+          key: `orders/${orderId}/debug/pdf-render-input.json`,
+          contentType: "application/json"
+        });
+        console.log(
+          JSON.stringify({
+            event: "PDF_RENDER_PAYLOAD_SAVED",
+            orderId,
+            key: debugStored.path,
+            url: debugStored.url
+          })
+        );
+      }
+    } catch (err: any) {
+      console.warn(
+        JSON.stringify({
+          event: "PDF_RENDER_PAYLOAD_SAVE_FAILED",
+          orderId,
+          error: safeError(err, { includeMessage: env.NODE_ENV === "development" })
+        })
+      );
+    }
     const assetsFromPrint =
       orderForPdf.assetsJson && typeof orderForPdf.assetsJson === "object"
         ? (orderForPdf.assetsJson as Record<string, any>)
@@ -3514,6 +3681,9 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
       const generationContext = buildGenerationContext(input);
       const pagePlans = planPagesFromStory(story, generationContext);
       const planByPage = new Map(pagePlans.map((plan) => [plan.pageNumber, plan]));
+      const storyTextByPage = new Map(
+        story.pages.map((storyPage) => [storyPage.page, typeof storyPage.text === "string" ? storyPage.text : ""])
+      );
 
       const assets = (order.assetsJson ?? {}) as AssetRefs;
       const identityRefs = Array.isArray(imagePrompts.identity?.reference_assets)
@@ -3549,37 +3719,54 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
       }
 
       const sessionRefs = await getSessionReferenceUrls(order.onboardingSessionId);
+      const metadataRefUrls = extractPhotoUrlsFromMetadata(order);
       const groupedRefs = buildImageReferenceGroups({
         heroMasterRef: assets.hero_master_ref,
         childRef: assets.child_ref,
         parentRefs: assets.style_refs,
         comfortObjectRef: assets.comfort_object_ref
       });
-      if (sessionRefs.childPhotoUrls.length || identityChildUrls.length) {
+      if (
+        sessionRefs.childPhotoUrls.length ||
+        identityChildUrls.length ||
+        metadataRefUrls.childPhotoUrls.length
+      ) {
         groupedRefs.childFaceUrls = [
           ...(groupedRefs.childFaceUrls ?? []),
           ...sessionRefs.childPhotoUrls,
-          ...identityChildUrls
+          ...identityChildUrls,
+          ...metadataRefUrls.childPhotoUrls
         ];
       }
-      if (sessionRefs.parentPhotoUrls.length || identityParentUrls.length) {
+      if (
+        sessionRefs.parentPhotoUrls.length ||
+        identityParentUrls.length ||
+        metadataRefUrls.parentPhotoUrls.length
+      ) {
         groupedRefs.parentFaceUrls = [
           ...(groupedRefs.parentFaceUrls ?? []),
           ...sessionRefs.parentPhotoUrls,
-          ...identityParentUrls
+          ...identityParentUrls,
+          ...metadataRefUrls.parentPhotoUrls
         ];
       }
-      if (sessionRefs.comfortObjectUrls.length || identityComfortUrls.length) {
+      if (
+        sessionRefs.comfortObjectUrls.length ||
+        identityComfortUrls.length ||
+        metadataRefUrls.comfortObjectUrls.length
+      ) {
         groupedRefs.comfortObjectUrls = [
           ...(groupedRefs.comfortObjectUrls ?? []),
           ...sessionRefs.comfortObjectUrls,
-          ...identityComfortUrls
+          ...identityComfortUrls,
+          ...metadataRefUrls.comfortObjectUrls
         ];
       }
-      if (sessionRefs.petPhotoUrls.length) {
+      if (sessionRefs.petPhotoUrls.length || metadataRefUrls.petPhotoUrls.length) {
         groupedRefs.comfortObjectUrls = [
           ...(groupedRefs.comfortObjectUrls ?? []),
-          ...sessionRefs.petPhotoUrls
+          ...sessionRefs.petPhotoUrls,
+          ...metadataRefUrls.petPhotoUrls
         ];
       }
 
@@ -3651,13 +3838,23 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
           : identityProviderEnabled
           ? identityProvider
           : sceneryProvider;
+      const pagePlan = planByPage.get(page.page);
+      const storyText = storyTextByPage.get(page.page) ?? "";
       const primaryPromptPackage = buildSceneryPrompt({
         provider: primaryProvider.name,
         mode,
         identitySpec,
         directive,
         universeProfile,
-        childName: input.child.name
+        childName: input.child.name,
+        storyText,
+        sceneDescription: pagePlan?.descriptionScenePage,
+        actionHint: pagePlan?.actionChildMain,
+        companionName: input.inclusion.companionName,
+        comfortObjectName: input.anchors.comfortObject.name,
+        petName: input.anchors.pet.name,
+        parentName: input.anchors.parent.name,
+        includeCompanion: pagePlan?.includeCompanion ?? false
       });
       const fallbackPromptPackage = buildSceneryPrompt({
         provider: fallbackProvider.name,
@@ -3665,7 +3862,15 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
         identitySpec,
         directive,
         universeProfile,
-        childName: input.child.name
+        childName: input.child.name,
+        storyText,
+        sceneDescription: pagePlan?.descriptionScenePage,
+        actionHint: pagePlan?.actionChildMain,
+        companionName: input.inclusion.companionName,
+        comfortObjectName: input.anchors.comfortObject.name,
+        petName: input.anchors.pet.name,
+        parentName: input.anchors.parent.name,
+        includeCompanion: pagePlan?.includeCompanion ?? false
       });
       const renderedPrompt = primaryPromptPackage.prompt;
       const renderedNegativePrompt =
@@ -3963,6 +4168,7 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
           })
         );
       }
+      assertQaFinalOkOrThrow({ orderId, phase: "story_regen", qaLoop });
 
       const existingResults = Array.isArray(order.imageResultsJson)
         ? (order.imageResultsJson as Array<Record<string, any>>)
@@ -4354,6 +4560,104 @@ async function getSessionReferenceUrls(sessionId: string) {
   return { childPhotoUrls, parentPhotoUrls, comfortObjectUrls, petPhotoUrls };
 }
 
+function uniqueUrlStrings(values: Array<string | null | undefined>): string[] {
+  return Array.from(
+    new Set(
+      values
+        .map((value) => (typeof value === "string" ? value.trim() : ""))
+        .filter(Boolean)
+    )
+  );
+}
+
+function extractPhotoUrlsFromMetadata(order: OrderWithRelations): SessionReferenceUrls {
+  const metadata =
+    order.metadata && typeof order.metadata === "object"
+      ? (order.metadata as Record<string, unknown>)
+      : {};
+  const storage = createDefaultStorageProvider();
+  const addFromSnapshot = (kind: string): string[] => {
+    const snapshot =
+      metadata.sessionPhotoRefsV1 && typeof metadata.sessionPhotoRefsV1 === "object"
+        ? (metadata.sessionPhotoRefsV1 as Record<string, unknown>)
+        : null;
+    const byKind =
+      snapshot?.byKind && typeof snapshot.byKind === "object"
+        ? (snapshot.byKind as Record<string, unknown>)
+        : null;
+    const rows = Array.isArray(byKind?.[kind]) ? (byKind?.[kind] as Array<Record<string, unknown>>) : [];
+    return uniqueUrlStrings(
+      rows.map((row) => {
+        const url = typeof row?.url === "string" ? row.url : null;
+        if (url && url.trim()) return url;
+        const storageKey = typeof row?.storageKey === "string" ? row.storageKey : null;
+        return storageKey && storageKey.trim() ? storage.getPublicUrl(storageKey) : null;
+      })
+    );
+  };
+
+  const identitySpec =
+    metadata.imageIdentitySpecV2 && typeof metadata.imageIdentitySpecV2 === "object"
+      ? (metadata.imageIdentitySpecV2 as Record<string, unknown>)
+      : null;
+  const identitySource =
+    identitySpec?.source && typeof identitySpec.source === "object"
+      ? (identitySpec.source as Record<string, unknown>)
+      : null;
+
+  const parentCameoSpec =
+    metadata.parentCameoSpecV2 && typeof metadata.parentCameoSpecV2 === "object"
+      ? (metadata.parentCameoSpecV2 as Record<string, unknown>)
+      : null;
+  const parentSource =
+    parentCameoSpec?.source && typeof parentCameoSpec.source === "object"
+      ? (parentCameoSpec.source as Record<string, unknown>)
+      : null;
+
+  const totemSpec =
+    metadata.anchorTotemSpecV2 && typeof metadata.anchorTotemSpecV2 === "object"
+      ? (metadata.anchorTotemSpecV2 as Record<string, unknown>)
+      : null;
+  const totemSource =
+    totemSpec?.source && typeof totemSpec.source === "object"
+      ? (totemSpec.source as Record<string, unknown>)
+      : null;
+
+  return {
+    childPhotoUrls: uniqueUrlStrings([
+      ...(addFromSnapshot("child_photo") ?? []),
+      typeof metadata.childPhotoRef === "string" ? metadata.childPhotoRef : null,
+      typeof identitySource?.photoRef === "string" ? identitySource.photoRef : null
+    ]),
+    parentPhotoUrls: uniqueUrlStrings([
+      ...(addFromSnapshot("parent_photo") ?? []),
+      typeof metadata.parentPhotoRef === "string" ? metadata.parentPhotoRef : null,
+      typeof parentSource?.photoRef === "string" ? parentSource.photoRef : null
+    ]),
+    comfortObjectUrls: uniqueUrlStrings([
+      ...(addFromSnapshot("comfort_object_photo") ?? []),
+      typeof metadata.anchorPhotoRef === "string" ? metadata.anchorPhotoRef : null,
+      typeof totemSource?.photoRef === "string" ? totemSource.photoRef : null
+    ]),
+    petPhotoUrls: uniqueUrlStrings(addFromSnapshot("pet_photo"))
+  };
+}
+
+function mergeReferenceUrlSets(
+  primary: SessionReferenceUrls,
+  fallback: SessionReferenceUrls
+): SessionReferenceUrls {
+  return {
+    childPhotoUrls: uniqueUrlStrings([...primary.childPhotoUrls, ...fallback.childPhotoUrls]),
+    parentPhotoUrls: uniqueUrlStrings([...primary.parentPhotoUrls, ...fallback.parentPhotoUrls]),
+    comfortObjectUrls: uniqueUrlStrings([
+      ...primary.comfortObjectUrls,
+      ...fallback.comfortObjectUrls
+    ]),
+    petPhotoUrls: uniqueUrlStrings([...primary.petPhotoUrls, ...fallback.petPhotoUrls])
+  };
+}
+
 function hasIdentityPhotoMarkers(order: OrderWithRelations): boolean {
   const metadata =
     order.metadata && typeof order.metadata === "object" ? (order.metadata as Record<string, unknown>) : {};
@@ -4389,11 +4693,14 @@ function hasIdentityPhotos(order: OrderWithRelations, refs: SessionReferenceUrls
     const kind = String(asset?.kind ?? "").trim().toLowerCase();
     return kind === "child_photo" || kind === "parent_photo";
   });
+  const metadataRefs = extractPhotoUrlsFromMetadata(order);
   return (
     refs.childPhotoUrls.length > 0 ||
     refs.parentPhotoUrls.length > 0 ||
-      promptHasIdentityPhotos
-    );
+    metadataRefs.childPhotoUrls.length > 0 ||
+    metadataRefs.parentPhotoUrls.length > 0 ||
+    promptHasIdentityPhotos
+  );
 }
 
 function buildPageImageRenderPrompt(params: {

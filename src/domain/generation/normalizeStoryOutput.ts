@@ -13,7 +13,7 @@ const ENGLISH_MARKER_PATTERN =
 const FRENCH_SIGNAL_PATTERN =
   /[\u00C0-\u017F]|\b(le|la|les|de|des|du|un|une|et|dans|sur|avec|pour|au|aux|que|qui|ne|pas|se|son|sa|ses)\b/i;
 const FALLBACK_FR_SENTENCES = [
-  "Le heros observe le lieu et choisit son rythme.",
+  "L'enfant observe le lieu et choisit son rythme.",
   "Il avance avec prudence et garde son cap.",
   "Un detail du decor l'aide a mieux comprendre la suite.",
   "La scene se ferme sur une action simple et concrete."
@@ -82,7 +82,7 @@ function looksFrenchSentence(sentence: string): boolean {
 }
 
 function buildParagraphs(sentences: string[], targetCount: number): string[] {
-  const safeTarget = Math.max(2, Math.min(4, Math.trunc(targetCount || 2)));
+  const safeTarget = Math.max(2, Math.min(3, Math.trunc(targetCount || 2)));
   const queue = [...sentences];
   let fallbackCursor = 0;
   while (queue.length < safeTarget) {
@@ -100,7 +100,7 @@ function buildParagraphs(sentences: string[], targetCount: number): string[] {
     if (chunk) paragraphs.push(chunk);
     cursor += take;
   }
-  return paragraphs.slice(0, 4);
+  return paragraphs.slice(0, 3);
 }
 
 function enforcePageParagraphs(rawText: string, locale: string): string {
@@ -115,7 +115,7 @@ function enforcePageParagraphs(rawText: string, locale: string): string {
     .map((paragraph) => paragraph.trim())
     .filter(Boolean);
 
-  const shouldKeepExplicit = explicitParagraphs.length >= 2 && explicitParagraphs.length <= 4;
+  const shouldKeepExplicit = explicitParagraphs.length >= 2 && explicitParagraphs.length <= 3;
 
   let paragraphs = shouldKeepExplicit
     ? explicitParagraphs
@@ -130,7 +130,7 @@ function enforcePageParagraphs(rawText: string, locale: string): string {
         if (!sentences.length) {
           sentences = [...FALLBACK_FR_SENTENCES];
         }
-        const targetCount = sentences.length >= 9 ? 4 : sentences.length >= 5 ? 3 : 2;
+        const targetCount = sentences.length >= 5 ? 3 : 2;
         return buildParagraphs(sentences, targetCount);
       })();
 
@@ -149,8 +149,8 @@ function enforcePageParagraphs(rawText: string, locale: string): string {
   if (paragraphs.length < 2) {
     paragraphs = buildParagraphs([...FALLBACK_FR_SENTENCES], 2);
   }
-  if (paragraphs.length > 4) {
-    paragraphs = paragraphs.slice(0, 4);
+  if (paragraphs.length > 3) {
+    paragraphs = paragraphs.slice(0, 3);
   }
 
   return paragraphs.join("\n\n");

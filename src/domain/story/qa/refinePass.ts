@@ -23,9 +23,17 @@ import {
   getUniverseCohesionProfile
 } from "../universeArchetypeBinding.js";
 import { buildStagePrompt } from "../../../lib/prompting/stagePrompt.js";
+import { applyDeterministicFallbackPatches } from "./fallbackPatch.js";
 
 function clampPage(page: number): number {
   return Math.max(1, Math.min(24, Math.trunc(page)));
+}
+
+function normalizePageToStory(page: number, storyPageCount: number): number {
+  const total = Math.max(1, Math.min(24, Math.trunc(storyPageCount || 12)));
+  const safe = clampPage(page);
+  if (safe <= total) return safe;
+  return Math.max(1, Math.min(total, Math.ceil((safe * total) / 24)));
 }
 
 function normalizeText(text: string): string {
@@ -71,7 +79,18 @@ function trimToWords(text: string, maxWords: number): string {
       break;
     }
   }
-  return ensureEndPunctuation(kept.join(" "));
+  const merged = ensureEndPunctuation(kept.join(" "));
+  if (countWords(merged) <= maxWords) return merged;
+  const tokens = normalizeText(merged).split(/\s+/).filter(Boolean);
+  const hardCapped: string[] = [];
+  let words = 0;
+  for (const token of tokens) {
+    const tokenWords = countWords(token);
+    if (tokenWords > 0 && words + tokenWords > maxWords) break;
+    hardCapped.push(token);
+    words += tokenWords;
+  }
+  return ensureEndPunctuation(hardCapped.join(" "));
 }
 
 function localePack(locale: string): {
@@ -84,19 +103,19 @@ function localePack(locale: string): {
 } {
   if (locale.startsWith("fr")) {
     return {
-      uncertaintyLine: "L'incertitude reste la, et le heros avance avec attention.",
+      uncertaintyLine: "L'incertitude reste la, et l'enfant avance avec attention.",
       symbolLine: (symbolName: string) => `${symbolName} reste visible, discret, dans le decor.`,
-      failureLine: "La premiere tentative echoue, et le heros hesite un instant.",
-      decisionLine: "Le heros decide d'agir, sans attendre un sauvetage exterieur.",
+      failureLine: "La premiere tentative echoue, et l'enfant hesite un instant.",
+      decisionLine: "L'enfant decide d'agir, sans attendre un sauvetage exterieur.",
       nuancedEndingLine: "La peur ne disparait pas: elle change de forme et devient gerable.",
       subtleOpeningLine: "Au loin, une autre aube laisse encore quelque chose a apprendre."
     };
   }
   return {
-    uncertaintyLine: "Uncertainty stays present, and the hero keeps moving with care.",
+    uncertaintyLine: "Uncertainty stays present, and the child keeps moving with care.",
     symbolLine: (symbolName: string) => `${symbolName} remains visible, quietly anchored in the scene.`,
-    failureLine: "The first attempt fails, and the hero pauses in hesitation.",
-    decisionLine: "The hero decides to act, without waiting for outside rescue.",
+    failureLine: "The first attempt fails, and the child pauses in hesitation.",
+    decisionLine: "The child decides to act, without waiting for outside rescue.",
     nuancedEndingLine: "Fear does not vanish; it changes shape and becomes navigable.",
     subtleOpeningLine: "Another dawn waits quietly, with more still to learn."
   };
@@ -109,15 +128,15 @@ function buildFearLine(
   action: string
 ): string {
   if (locale.startsWith("fr")) {
-    if (moment === "failure") return `Le declencheur revient: ${trigger}. Le heros hesite et veut s'arreter, puis choisit ${action}.`;
-    if (moment === "decision") return `Le heros decide d'agir et ${action}, sans promesse facile.`;
+    if (moment === "failure") return `Le declencheur revient: ${trigger}. L'enfant hesite et veut s'arreter, puis choisit ${action}.`;
+    if (moment === "decision") return `L'enfant decide d'agir et ${action}, sans promesse facile.`;
     if (moment === "climax") return `Sous pression, ${action} reste un geste concret et utile.`;
     return `La peur reste presente, mais ${action} aide a avancer.`;
   }
-  if (moment === "failure") return `The trigger returns: ${trigger}. The hero wants to stop for a moment, then chooses to ${action}.`;
-  if (moment === "decision") return `The hero decides to act and ${action}, without easy promises.`;
+  if (moment === "failure") return `The trigger returns: ${trigger}. The child wants to stop for a moment, then chooses to ${action}.`;
+  if (moment === "decision") return `The child decides to act and ${action}, without easy promises.`;
   if (moment === "climax") return `Under pressure, ${action} stays concrete and useful.`;
-  return `Fear remains present, but ${action} helps the hero keep moving.`;
+  return `Fear remains present, but ${action} helps the child keep moving.`;
 }
 
 function buildPassionLine(
@@ -127,11 +146,11 @@ function buildPassionLine(
 ): string {
   if (locale.startsWith("fr")) {
     if (moment === "intro") return `Un objet discret apparait: ${motif.objects[0]}.`;
-    if (moment === "utility") return `Au bon moment, le heros ${motif.microActions[0]} avec ${motif.objects[1]}.`;
+    if (moment === "utility") return `Au bon moment, l'enfant ${motif.microActions[0]} avec ${motif.objects[1]}.`;
     return `En echo final, ${motif.metaphors[0]}.`;
   }
   if (moment === "intro") return `A subtle object appears: ${motif.objects[0]}.`;
-  if (moment === "utility") return `At the key moment, the hero ${motif.microActions[0]} with ${motif.objects[1]}.`;
+  if (moment === "utility") return `At the key moment, the child ${motif.microActions[0]} with ${motif.objects[1]}.`;
   return `As a final echo, ${motif.metaphors[0]}.`;
 }
 
@@ -218,6 +237,58 @@ function mergePageEdits(story: StoryOutput, edits: Array<{ page: number; text: s
   return { ...story, pages };
 }
 
+function applyPostRefineQaGuard(params: {
+  story: StoryOutput;
+  generationInput: GenerationInputV1;
+  localIssues: StoryQaIssue[];
+  scopePages?: number[];
+}): { story: StoryOutput; patchedPages: number[] } {
+  if (!params.localIssues.length) {
+    return { story: params.story, patchedPages: [] };
+  }
+  const storyPageCount = params.story.pages.length;
+  const normalizedIssues = params.localIssues.map((issue) => ({
+    ...issue,
+    page: normalizePageToStory(issue.page, storyPageCount)
+  }));
+  const scopedSet = Array.isArray(params.scopePages)
+    ? new Set(
+        params.scopePages
+          .map((page) => normalizePageToStory(page, storyPageCount))
+          .filter((page) => Number.isFinite(page))
+      )
+    : null;
+  const crossPageCodes = new Set<StoryQaIssue["code"]>([
+    "SYMBOL_MISSING_EARLY",
+    "SYMBOL_LOW_OCCURRENCE",
+    "SYMBOL_CONSECUTIVE",
+    "SYMBOL_DIRECTION_LATE_MISSING",
+    "SYMBOL_ENDING_ECHO_MISSING",
+    "SYMBOL_EXPLAINED",
+    "REFUGE_SEGMENT_MISSING",
+    "REFUGE_PHRASE_COUNT_INVALID",
+    "REFUGE_PHRASE_OVERUSED",
+    "REFUGE_CONSECUTIVE",
+    "PASSION_MOTIF_MISSING",
+    "PASSION_LABEL_OVERUSED",
+    "ANCHOR_ITALICS_COUNT_INVALID",
+    "ANCHOR_ITALIC_TOO_LONG",
+    "ANCHOR_ITALIC_TONE_DRIFT",
+    "ANCHOR_ITALIC_SOLVING_VERB"
+  ]);
+  const scopedIssues = scopedSet
+    ? normalizedIssues.filter((issue) => scopedSet.has(issue.page) || crossPageCodes.has(issue.code))
+    : normalizedIssues;
+  if (!scopedIssues.length) {
+    return { story: params.story, patchedPages: [] };
+  }
+  return applyDeterministicFallbackPatches({
+    story: params.story,
+    generationInput: params.generationInput,
+    issues: scopedIssues
+  });
+}
+
 function deterministicRefinePage(params: {
   page: number;
   text: string;
@@ -241,10 +312,12 @@ function deterministicRefinePage(params: {
   anchorVoicePages?: number[];
   anchorIntroPage?: number;
   anchorCallbackPage?: number;
+  storyPageCount?: number;
   universeCue?: string;
   archetypeAction?: string;
 }): string {
   const pack = localePack(params.locale);
+  const storyPageCount = Math.max(1, Math.min(24, Math.trunc(params.storyPageCount ?? 24)));
   const codes = new Set(params.localIssues.map((issue) => issue.code));
   const symbolMustBePresent =
     codes.has("SYMBOL_MISSING_EARLY") ||
@@ -278,7 +351,7 @@ function deterministicRefinePage(params: {
     next = ensureEndPunctuation(`${next} ${pack.failureLine}`);
   }
   if (codes.has("MISSING_DECISION")) {
-    next = ensureEndPunctuation(`${next} ${pack.decisionLine}`);
+    next = ensureEndPunctuation(`${pack.decisionLine} ${next}`);
   }
   if (
     codes.has("SYMBOL_MISSING_EARLY") ||
@@ -289,7 +362,7 @@ function deterministicRefinePage(params: {
       next = ensureEndPunctuation(`${next} ${pack.symbolLine(params.symbolName)}`);
     }
   }
-  if (codes.has("SYMBOL_ENDING_ECHO_MISSING") && params.page === 24) {
+  if (codes.has("SYMBOL_ENDING_ECHO_MISSING") && params.page === storyPageCount) {
     const echo = params.symbolName.split(/\s+/).slice(0, 6).join(" ");
     next = ensureEndPunctuation(`${next} *${echo}*`);
   }
@@ -301,28 +374,29 @@ function deterministicRefinePage(params: {
   }
   if (codes.has("FEAR_TRIGGER_MISSING")) {
     next = ensureEndPunctuation(
-      `${next} ${buildFearLine(
+      `${buildFearLine(
         params.locale,
         "failure",
         params.fearTrigger ?? "the scene narrows",
         params.fearAction ?? "count three calm breaths"
-      )}`
+      )} ${next}`
     );
   }
   if (codes.has("FEAR_DECISION_ACTION_MISSING")) {
     const moment =
-      params.page >= 19 && params.page <= 22
+      params.page >= normalizePageToStory(19, storyPageCount) &&
+      params.page <= normalizePageToStory(22, storyPageCount)
         ? "climax"
-        : params.page >= 23
+        : params.page >= normalizePageToStory(23, storyPageCount)
         ? "resolution"
         : "decision";
     next = ensureEndPunctuation(
-      `${next} ${buildFearLine(
+      `${buildFearLine(
         params.locale,
         moment,
         params.fearTrigger ?? "the scene narrows",
         params.fearAction ?? "count three calm breaths"
-      )}`
+      )} ${next}`
     );
   }
   if (codes.has("PASSION_MOTIF_MISSING") && params.passionLines?.length) {
@@ -345,9 +419,9 @@ function deterministicRefinePage(params: {
   }
   if (codes.has("ARCHETYPE_BEHAVIOR_GENERIC") && params.archetypeAction) {
     if (params.locale.startsWith("fr")) {
-      next = ensureEndPunctuation(`${next} Le heros choisit ${params.archetypeAction}.`);
+      next = ensureEndPunctuation(`${next} L'enfant choisit ${params.archetypeAction}.`);
     } else {
-      next = ensureEndPunctuation(`${next} The hero chooses to ${params.archetypeAction}.`);
+      next = ensureEndPunctuation(`${next} The child chooses to ${params.archetypeAction}.`);
     }
   }
   if (
@@ -358,7 +432,7 @@ function deterministicRefinePage(params: {
   ) {
     next = removeLiteral(next, refugePhrase);
   }
-  if (parentName && (codes.has("PARENT_NAME_OVERUSED") || codes.has("PARENT_NAME_COUNT_INVALID"))) {
+  if (parentName && codes.has("PARENT_NAME_OVERUSED")) {
     next = removeLiteral(next, parentName);
   }
   if (doudouName && (codes.has("ANCHOR_NAME_OVERUSED") || codes.has("ANCHOR_NAME_CONSECUTIVE"))) {
@@ -369,9 +443,15 @@ function deterministicRefinePage(params: {
   }
   if (refugePhrase && codes.has("REFUGE_SEGMENT_MISSING")) {
     const targetPages = Array.isArray(params.refugePlanPages) ? params.refugePlanPages : [];
-    const isFailure = params.page >= 13 && params.page <= 16;
-    const isDecision = params.page >= 17 && params.page <= 18;
-    const isResolution = params.page >= 23 && params.page <= 24;
+    const isFailure =
+      params.page >= normalizePageToStory(13, storyPageCount) &&
+      params.page <= normalizePageToStory(16, storyPageCount);
+    const isDecision =
+      params.page >= normalizePageToStory(17, storyPageCount) &&
+      params.page <= normalizePageToStory(18, storyPageCount);
+    const isResolution =
+      params.page >= normalizePageToStory(23, storyPageCount) &&
+      params.page <= storyPageCount;
     let kind: "failure" | "decision" | "resolution" | null = null;
     if (isFailure) kind = "failure";
     else if (isDecision) kind = "decision";
@@ -389,11 +469,18 @@ function deterministicRefinePage(params: {
       next = ensureEndPunctuation(`${next} ${refugeLine}`);
     }
   }
-  if (parentName && codes.has("PARENT_NAME_COUNT_INVALID") && params.page >= 17 && params.page <= 18) {
+  if (
+    parentName &&
+    codes.has("PARENT_NAME_COUNT_INVALID") &&
+    ((params.page >= 9 && params.page <= 11) ||
+      (params.page >= normalizePageToStory(17, storyPageCount) &&
+        params.page <= normalizePageToStory(18, storyPageCount))) &&
+    !new RegExp(escapeRegex(parentName), "i").test(next)
+  ) {
     if (params.locale.startsWith("fr")) {
-      next = ensureEndPunctuation(`${next} ${parentName} reste un point de repere simple.`);
+      next = ensureEndPunctuation(`${parentName} reste un point de repere simple. ${next}`);
     } else {
-      next = ensureEndPunctuation(`${next} ${parentName} remains a simple point of reference.`);
+      next = ensureEndPunctuation(`${parentName} remains a simple point of reference. ${next}`);
     }
   }
   if (anchorName && (codes.has("ANCHOR_NAME_OVERUSED") || codes.has("ANCHOR_NAME_CONSECUTIVE"))) {
@@ -455,8 +542,8 @@ function deterministicRefinePage(params: {
   }
   if (!next || countWords(next) < Math.min(12, budget.minWords)) {
     const fallbackNarrative = params.locale.startsWith("fr")
-      ? "Le heros observe, respire, puis avance d'un pas choisi."
-      : "The hero watches, breathes, then takes one chosen step.";
+      ? "L'enfant observe, respire, puis avance d'un pas choisi."
+      : "The child watches, breathes, then takes one chosen step.";
     next = ensureEndPunctuation(`${fallbackNarrative} ${next}`);
     next = applyWordBudget(next, budget.minWords, budget.maxWords, () => fallbackNarrative);
   }
@@ -495,10 +582,23 @@ export async function runRefinePass(params: {
   llm?: LLMProvider;
   deltaPercent?: number;
   maxOutputTokens?: number;
+  maxPagesToFix?: number;
+  maxTotalChars?: number;
   model?: string;
   temperature?: number;
 }): Promise<{ story: StoryOutput; editedPages: number[]; mode: "deterministic" | "llm" }> {
-  const cappedPages = params.pagesToFix.slice(0, QA_MAX_PAGES_TO_FIX).map(clampPage);
+  const maxPagesToFix = Math.max(
+    1,
+    Math.min(24, Math.trunc(params.maxPagesToFix ?? QA_MAX_PAGES_TO_FIX))
+  );
+  const storyPageCount = Math.max(1, Math.min(24, Math.trunc(params.story.pages.length || 12)));
+  const cappedPages = [
+    ...new Set(
+      params.pagesToFix
+        .slice(0, maxPagesToFix)
+        .map((page) => normalizePageToStory(page, storyPageCount))
+    )
+  ];
   if (!cappedPages.length) {
     return { story: params.story, editedPages: [], mode: "deterministic" };
   }
@@ -554,9 +654,18 @@ export async function runRefinePass(params: {
   }));
   const passionLabels = passionMotifs.map((motif) => motif.label);
 
+  const normalizedLocalIssues = params.localIssues.map((issue) => ({
+    ...issue,
+    page: normalizePageToStory(issue.page, storyPageCount)
+  }));
+  const normalizedAuditIssues = params.auditIssues.map((issue) => ({
+    ...issue,
+    page: normalizePageToStory(issue.page, storyPageCount)
+  }));
+
   const issuesByPage = new Map<number, StoryQaIssue[]>();
-  for (const issue of params.localIssues) {
-    const page = clampPage(issue.page);
+  for (const issue of normalizedLocalIssues) {
+    const page = normalizePageToStory(issue.page, storyPageCount);
     if (!issuesByPage.has(page)) issuesByPage.set(page, []);
     issuesByPage.get(page)!.push(issue);
   }
@@ -584,31 +693,45 @@ export async function runRefinePass(params: {
         refugePlanPages,
         anchorName: anchorMotif.anchorName,
         anchorVoiceLines: anchorMotif.anchorVoiceLines,
-        anchorVoicePages: anchorsPlan.imaginaryVoice.pages,
-        anchorIntroPage: anchorsPlan.doudouNamePages[0] ?? 2,
-        anchorCallbackPage: anchorsPlan.doudouNamePages[2] ?? 24,
+        anchorVoicePages: anchorsPlan.imaginaryVoice.pages.map((page) =>
+          normalizePageToStory(page, storyPageCount)
+        ),
+        anchorIntroPage: normalizePageToStory(anchorsPlan.doudouNamePages[0] ?? 2, storyPageCount),
+        anchorCallbackPage: normalizePageToStory(
+          anchorsPlan.doudouNamePages[2] ?? storyPageCount,
+          storyPageCount
+        ),
+        storyPageCount,
         universeCue: universeProfile.sensoryCues[0] ?? universeProfile.recurringObject,
         archetypeAction: archetypeProfile.microActions[0] ?? archetypeProfile.decisionAction
       });
       return { page, text: refined };
     });
+    const merged = mergePageEdits(params.story, edits);
+    const qaGuard = applyPostRefineQaGuard({
+      story: merged,
+      generationInput: params.generationInput,
+      localIssues: normalizedLocalIssues,
+      scopePages: cappedPages
+    });
     return {
-      story: mergePageEdits(params.story, edits),
-      editedPages: edits.map((edit) => edit.page),
+      story: qaGuard.story,
+      editedPages: [...new Set([...edits.map((edit) => edit.page), ...qaGuard.patchedPages])],
       mode: "deterministic"
     };
   }
 
   const pagesPayload: Array<{ page: number; text: string }> = [];
   let totalChars = 0;
+  const maxTotalChars = Math.max(1000, Math.trunc(params.maxTotalChars ?? QA_MAX_TOTAL_CHARS));
   for (const page of cappedPages) {
     const text = truncateInputText(params.story.pages.find((item) => item.page === page)?.text ?? "");
     totalChars += text.length;
-    if (totalChars > QA_MAX_TOTAL_CHARS) break;
+    if (totalChars > maxTotalChars) break;
     pagesPayload.push({ page, text });
   }
 
-  const auditPayload = params.auditIssues
+  const auditPayload = normalizedAuditIssues
     .filter((issue) => cappedPages.includes(clampPage(issue.page)))
     .map((issue) => ({
       page: clampPage(issue.page),
@@ -620,9 +743,11 @@ export async function runRefinePass(params: {
   const prompt = buildStagePrompt("refine", {
     locale,
     universeCategory: params.generationInput.narrative.universeCategory,
+    childAge: params.generationInput.child.age,
+    agingMode: params.generationInput.aging.mode,
     stagePayloadJson: JSON.stringify(pagesPayload),
     stageIssuesJson: JSON.stringify(
-      params.localIssues
+      normalizedLocalIssues
         .filter((issue) => cappedPages.includes(clampPage(issue.page)))
         .map((issue) => ({ page: issue.page, code: issue.code, suggestion: issue.suggestion ?? "" }))
     ),
@@ -704,11 +829,105 @@ export async function runRefinePass(params: {
           budget.maxWords,
           (idx) => (idx % 2 === 0 ? packed.uncertaintyLine : packed.symbolLine(symbolName))
         );
-        return { page: entry.page, text: bounded };
+        const localPageIssues = issuesByPage.get(entry.page) ?? [];
+        const reinforced =
+          localPageIssues.length > 0
+            ? deterministicRefinePage({
+                page: entry.page,
+                text: bounded,
+                profileMin: profile.minWordsPerSpread,
+                profileMax: profile.maxWordsPerSpread,
+                locale,
+                symbolName,
+                localIssues: localPageIssues,
+                deltaPercent,
+                fearTrigger: fearMotif.triggers[0],
+                fearAction: fearMotif.microActions[0],
+                passionLines,
+                passionLabels,
+                refugePhrase: normalizedAnchors.refugePhrase ?? null,
+                parentName: normalizedAnchors.parentName ?? null,
+                doudouName: normalizedAnchors.doudouName ?? null,
+                animalName: normalizedAnchors.animalName ?? null,
+                refugePlanPages,
+                anchorName: anchorMotif.anchorName,
+                anchorVoiceLines: anchorMotif.anchorVoiceLines,
+                anchorVoicePages: anchorsPlan.imaginaryVoice.pages.map((page) =>
+                  normalizePageToStory(page, storyPageCount)
+                ),
+                anchorIntroPage: normalizePageToStory(
+                  anchorsPlan.doudouNamePages[0] ?? 2,
+                  storyPageCount
+                ),
+                anchorCallbackPage: normalizePageToStory(
+                  anchorsPlan.doudouNamePages[2] ?? storyPageCount,
+                  storyPageCount
+                ),
+                storyPageCount,
+                universeCue: universeProfile.sensoryCues[0] ?? universeProfile.recurringObject,
+                archetypeAction: archetypeProfile.microActions[0] ?? archetypeProfile.decisionAction
+              })
+            : bounded;
+        return { page: entry.page, text: reinforced };
       });
+    const sanitizedPageSet = new Set(sanitized.map((entry) => entry.page));
+    const deterministicMissing = cappedPages
+      .filter((page) => !sanitizedPageSet.has(page))
+      .filter((page) => (issuesByPage.get(page) ?? []).length > 0)
+      .map((page) => {
+        const original = params.story.pages.find((item) => item.page === page)?.text ?? "";
+        return {
+          page,
+          text: deterministicRefinePage({
+            page,
+            text: original,
+            profileMin: profile.minWordsPerSpread,
+            profileMax: profile.maxWordsPerSpread,
+            locale,
+            symbolName,
+            localIssues: issuesByPage.get(page) ?? [],
+            deltaPercent,
+            fearTrigger: fearMotif.triggers[0],
+            fearAction: fearMotif.microActions[0],
+            passionLines,
+            passionLabels,
+            refugePhrase: normalizedAnchors.refugePhrase ?? null,
+            parentName: normalizedAnchors.parentName ?? null,
+            doudouName: normalizedAnchors.doudouName ?? null,
+            animalName: normalizedAnchors.animalName ?? null,
+            refugePlanPages,
+            anchorName: anchorMotif.anchorName,
+            anchorVoiceLines: anchorMotif.anchorVoiceLines,
+            anchorVoicePages: anchorsPlan.imaginaryVoice.pages.map((entry) =>
+              normalizePageToStory(entry, storyPageCount)
+            ),
+            anchorIntroPage: normalizePageToStory(anchorsPlan.doudouNamePages[0] ?? 2, storyPageCount),
+            anchorCallbackPage: normalizePageToStory(
+              anchorsPlan.doudouNamePages[2] ?? storyPageCount,
+              storyPageCount
+            ),
+            storyPageCount,
+            universeCue: universeProfile.sensoryCues[0] ?? universeProfile.recurringObject,
+            archetypeAction: archetypeProfile.microActions[0] ?? archetypeProfile.decisionAction
+          })
+        };
+      });
+    const merged = mergePageEdits(params.story, [...sanitized, ...deterministicMissing]);
+    const qaGuard = applyPostRefineQaGuard({
+      story: merged,
+      generationInput: params.generationInput,
+      localIssues: normalizedLocalIssues,
+      scopePages: cappedPages
+    });
     return {
-      story: mergePageEdits(params.story, sanitized),
-      editedPages: sanitized.map((entry) => entry.page),
+      story: qaGuard.story,
+      editedPages: [
+        ...new Set([
+          ...sanitized.map((entry) => entry.page),
+          ...deterministicMissing.map((entry) => entry.page),
+          ...qaGuard.patchedPages
+        ])
+      ],
       mode: "llm"
     };
   } catch {
@@ -736,17 +955,30 @@ export async function runRefinePass(params: {
           refugePlanPages,
           anchorName: anchorMotif.anchorName,
           anchorVoiceLines: anchorMotif.anchorVoiceLines,
-          anchorVoicePages: anchorsPlan.imaginaryVoice.pages,
-          anchorIntroPage: anchorsPlan.doudouNamePages[0] ?? 2,
-          anchorCallbackPage: anchorsPlan.doudouNamePages[2] ?? 24,
+          anchorVoicePages: anchorsPlan.imaginaryVoice.pages.map((entry) =>
+            normalizePageToStory(entry, storyPageCount)
+          ),
+          anchorIntroPage: normalizePageToStory(anchorsPlan.doudouNamePages[0] ?? 2, storyPageCount),
+          anchorCallbackPage: normalizePageToStory(
+            anchorsPlan.doudouNamePages[2] ?? storyPageCount,
+            storyPageCount
+          ),
+          storyPageCount,
           universeCue: universeProfile.sensoryCues[0] ?? universeProfile.recurringObject,
           archetypeAction: archetypeProfile.microActions[0] ?? archetypeProfile.decisionAction
         })
       };
     });
+    const merged = mergePageEdits(params.story, fallback);
+    const qaGuard = applyPostRefineQaGuard({
+      story: merged,
+      generationInput: params.generationInput,
+      localIssues: normalizedLocalIssues,
+      scopePages: cappedPages
+    });
     return {
-      story: mergePageEdits(params.story, fallback),
-      editedPages: fallback.map((entry) => entry.page),
+      story: qaGuard.story,
+      editedPages: [...new Set([...fallback.map((entry) => entry.page), ...qaGuard.patchedPages])],
       mode: "deterministic"
     };
   }

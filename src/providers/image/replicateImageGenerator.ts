@@ -22,6 +22,7 @@ type ReplicateImageGeneratorConfig = {
   apiToken: string;
   baseModel: string;
   referenceModel: string;
+  referenceDeployment?: string;
   timeoutMs?: number;
   mapping?: Partial<ReplicateMapping>;
 };
@@ -75,11 +76,42 @@ function stableSeed(seed: string | number | undefined, fallbackInput: string): n
   return hash % 1000000000;
 }
 
+function parseDeploymentSlug(value: string | undefined | null):
+  | { owner: string; name: string; slug: string }
+  | null {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  const normalized = raw.replace(/^deployment:/i, "").trim();
+  const [owner, name, ...rest] = normalized.split("/").map((part) => part.trim()).filter(Boolean);
+  if (!owner || !name || rest.length) return null;
+  return { owner, name, slug: `${owner}/${name}` };
+}
+
+function clampReplicateReferenceDimensions(width: number, height: number): { width: number; height: number } {
+  const safeWidth = Math.max(256, Math.trunc(width || 1024));
+  const safeHeight = Math.max(256, Math.trunc(height || 1024));
+  const maxSide = 896;
+  const maxPixels = 896 * 896;
+  let w = safeWidth;
+  let h = safeHeight;
+  const sideScale = Math.min(1, maxSide / Math.max(w, h));
+  w = Math.max(256, Math.round(w * sideScale));
+  h = Math.max(256, Math.round(h * sideScale));
+  const pixelScale = Math.min(1, Math.sqrt(maxPixels / Math.max(1, w * h)));
+  w = Math.max(256, Math.round(w * pixelScale));
+  h = Math.max(256, Math.round(h * pixelScale));
+  // keep dimensions friendly to SDXL runtimes
+  w = Math.max(256, Math.round(w / 64) * 64);
+  h = Math.max(256, Math.round(h / 64) * 64);
+  return { width: w, height: h };
+}
+
 export class ReplicateImageGenerator implements ImageGenerator {
   name = "replicate";
   private readonly apiToken: string;
   private readonly baseModel: string;
   private readonly referenceModel: string;
+  private readonly referenceDeployment: { owner: string; name: string; slug: string } | null;
   private readonly timeoutMs: number;
   private readonly mapping: ReplicateMapping;
   private readonly modelVersionCache = new Map<string, string>();
@@ -88,6 +120,7 @@ export class ReplicateImageGenerator implements ImageGenerator {
     this.apiToken = config.apiToken;
     this.baseModel = config.baseModel;
     this.referenceModel = config.referenceModel;
+    this.referenceDeployment = parseDeploymentSlug(config.referenceDeployment);
     this.timeoutMs = config.timeoutMs ?? 120000;
     this.mapping = { ...DEFAULT_REPLICATE_IPADAPTER_MAPPING, ...(config.mapping ?? {}) };
   }
@@ -169,27 +202,77 @@ export class ReplicateImageGenerator implements ImageGenerator {
       promptInput[safe] = value;
     };
 
-    setIfMapped(this.mapping.promptKey, input.prompt);
-    setIfMapped(this.mapping.seedKey, stableSeed(input.seed, `${input.orderId}:${input.pageIndex}`));
-    setIfMapped(this.mapping.widthKey, input.width);
-    setIfMapped(this.mapping.heightKey, input.height);
-    setIfMapped(this.mapping.negativeKey, input.negativePrompt);
-    setIfMapped(this.mapping.stepsKey, input.steps);
-    setIfMapped(this.mapping.guidanceKey, input.guidanceScale);
+    const useDeploymentReference = Boolean(useReferenceMode && this.referenceDeployment);
+    const replicateDims = useReferenceMode
+      ? clampReplicateReferenceDimensions(input.width, input.height)
+      : { width: input.width, height: input.height };
+    const replicateSteps = useReferenceMode
+      ? Math.max(12, Math.min(28, Math.trunc(input.steps ?? 28)))
+      : input.steps;
+    const replicateSeed = stableSeed(input.seed, `${input.orderId}:${input.pageIndex}`);
 
     if (useReferenceMode && childRef) {
       const referenceInput = await this.resolveReferenceInput(childRef);
-      setIfMapped(this.mapping.referenceImageKey, referenceInput);
-      setIfMapped(this.mapping.referenceStrengthKey, input.referenceStrength ?? 0.7);
+      if (useDeploymentReference) {
+        // Match the custom deployment contract exactly.
+        promptInput.image = referenceInput;
+        if (typeof input.prompt === "string") promptInput.prompt = input.prompt;
+        if (typeof input.negativePrompt === "string" && input.negativePrompt.trim()) {
+          promptInput.negative_prompt = input.negativePrompt;
+        }
+        promptInput.scale = Math.max(0, Math.min(1, Number(input.referenceStrength ?? 0.6)));
+        promptInput.num_outputs = Math.max(1, Math.min(4, Math.trunc(input.outputCount ?? 1)));
+        promptInput.num_inference_steps = Math.max(12, Math.min(28, Math.trunc(replicateSteps ?? 24)));
+        promptInput.seed = replicateSeed;
+      } else {
+        setIfMapped(this.mapping.promptKey, input.prompt);
+        setIfMapped(this.mapping.seedKey, replicateSeed);
+        setIfMapped(this.mapping.widthKey, replicateDims.width);
+        setIfMapped(this.mapping.heightKey, replicateDims.height);
+        setIfMapped(this.mapping.negativeKey, input.negativePrompt);
+        setIfMapped(this.mapping.stepsKey, replicateSteps);
+        setIfMapped(this.mapping.guidanceKey, input.guidanceScale);
+        setIfMapped(this.mapping.referenceImageKey, referenceInput);
+        setIfMapped(this.mapping.referenceStrengthKey, input.referenceStrength ?? 0.7);
+      }
+    } else {
+      setIfMapped(this.mapping.promptKey, input.prompt);
+      setIfMapped(this.mapping.seedKey, replicateSeed);
+      setIfMapped(this.mapping.widthKey, replicateDims.width);
+      setIfMapped(this.mapping.heightKey, replicateDims.height);
+      setIfMapped(this.mapping.negativeKey, input.negativePrompt);
+      setIfMapped(this.mapping.stepsKey, replicateSteps);
+      setIfMapped(this.mapping.guidanceKey, input.guidanceScale);
     }
 
-    // `/v1/models/{owner}/{name}/predictions` returns 404 for some legacy/public models
-    // (e.g. `stability-ai/sdxl`). We call `/v1/predictions` and normalize slugs to
-    // `latest_version.id` for compatibility with runtimes that only accept `version`.
-    const predictionTarget = await this.resolvePredictionTarget(normalizedModel);
-    const requestUrl = "https://api.replicate.com/v1/predictions";
-    const body: Record<string, unknown> = { ...predictionTarget, input: promptInput };
+    let requestUrl = "https://api.replicate.com/v1/predictions";
+    let body: Record<string, unknown>;
+    if (useDeploymentReference && this.referenceDeployment) {
+      requestUrl = `https://api.replicate.com/v1/deployments/${encodeURIComponent(
+        this.referenceDeployment.owner
+      )}/${encodeURIComponent(this.referenceDeployment.name)}/predictions`;
+      body = { input: promptInput };
+    } else {
+      // `/v1/models/{owner}/{name}/predictions` returns 404 for some legacy/public models
+      // (e.g. `stability-ai/sdxl`). We call `/v1/predictions` and normalize slugs to
+      // `latest_version.id` for compatibility with runtimes that only accept `version`.
+      const predictionTarget = await this.resolvePredictionTarget(normalizedModel);
+      body = { ...predictionTarget, input: promptInput };
+    }
     console.log("CALLING_REPLICATE_IDENTITY order=", input.orderId);
+    if (useReferenceMode) {
+      console.log(
+        JSON.stringify({
+          event: "replicate_identity_safe_mode",
+          orderId: input.orderId,
+          pageIndex: input.pageIndex,
+          width: replicateDims.width,
+          height: replicateDims.height,
+          steps: replicateSteps,
+          deployment: useDeploymentReference ? this.referenceDeployment?.slug ?? null : null
+        })
+      );
+    }
     const prediction = await this.fetchJson<ReplicatePrediction>(requestUrl, {
       method: "POST",
       headers: {

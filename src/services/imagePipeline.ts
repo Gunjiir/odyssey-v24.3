@@ -1023,9 +1023,10 @@ export async function generateImagesForOrder(params: {
       incCounter("image_failed_count", { provider, mode, code: status ?? "unknown" });
 
       if (!allowExplicitFallback) {
+        const detail = String(err?.message ?? "").trim();
         throw createError(
           "IMG_PROVIDER_FAILED",
-          `V2 scenery provider failed after retry on page ${page.pageNumber} (${provider}). Set IMAGE_PIPELINE_V2_ALLOW_FALLBACK=true to allow placeholder fallback.`
+          `V2 scenery provider failed after retry on page ${page.pageNumber} (${provider})${detail ? `: ${detail}` : ""}. Set IMAGE_PIPELINE_V2_ALLOW_FALLBACK=true to allow placeholder fallback.`
         );
       }
 

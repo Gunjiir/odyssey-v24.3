@@ -117,7 +117,7 @@ export function sanitizeReassuranceLoops(text: string, locale?: string | null) {
   for (const pattern of localePatterns(locale)) {
     next = next.replace(
       pattern,
-      "the uncertainty remains, and the hero keeps moving with care"
+      "the uncertainty remains, and the child keeps moving with care"
     );
   }
   return next.replace(/\s+/g, " ").trim();

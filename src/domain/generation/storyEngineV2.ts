@@ -785,6 +785,8 @@ export function buildStoryEngineV2PromptDirectives(input: GenerationInputV1): st
   const built = buildStagePrompt("outline", {
     universeCategory: input.narrative.universeCategory,
     locale,
+    childAge: input.child.age,
+    agingMode: input.aging.mode,
     outlineText: outlineLines.join("\n"),
     outputSchemaText: "{\"type\":\"OUTLINE_CONSTRAINTS\"}",
     extraConstraints: [

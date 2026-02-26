@@ -25,6 +25,7 @@ import {
   hasMetaLeak,
   sanitizeNarrativeText
 } from "../sanitize/sanitizePageText.js";
+import { ageProfile } from "../ageProfile.js";
 import { countLiteralOccurrences } from "../refuge.js";
 import {
   findArchetypeActionMatches,
@@ -75,9 +76,11 @@ function normalizePages(story: StoryOutput) {
 }
 
 function ageWordBounds(age: number): { min: number; max: number } {
-  if (age <= 5) return { min: 25, max: 80 };
-  if (age <= 8) return { min: 60, max: 140 };
-  return { min: 90, max: 190 };
+  const profile = ageProfile(age);
+  return {
+    min: profile.minWordsPerSpread,
+    max: profile.maxWordsPerSpread
+  };
 }
 
 function extractSentenceStarts(text: string): string[] {
@@ -238,6 +241,14 @@ export function localValidateStory(params: {
   generationInput: GenerationInputV1;
 }): StoryValidationReport {
   const pages = normalizePages(params.story);
+  const storyPageCount = Math.max(1, Math.min(24, pages.length || 12));
+  const toStoryPage = (page: number) => {
+    const safe = clampPage(page);
+    if (safe <= storyPageCount) return safe;
+    return Math.max(1, Math.min(storyPageCount, Math.ceil((safe * storyPageCount) / 24)));
+  };
+  const mapPagesToStory = (pageList: number[]) =>
+    [...new Set(pageList.map((page) => toStoryPage(page)))].sort((a, b) => a - b);
   const issues: LocalValidationIssue[] = [];
   const wordsPerPage = pages.map((page) => countWords(page.text ?? ""));
   const { min, max } = ageWordBounds(params.generationInput.child.age);
@@ -419,7 +430,7 @@ export function localValidateStory(params: {
     issues.push({
       code: issue.code,
       severity: "FAIL",
-      pages: [clampPage(issue.page)],
+      pages: [toStoryPage(issue.page)],
       message: issue.message
     });
   }
@@ -443,11 +454,13 @@ export function localValidateStory(params: {
     }
   }
   if (matchedUniverseCues.size < 3) {
-    const targetPages = [4, 8, 14, 20, 24].filter((page) => !pagesWithUniverseCue.has(page));
+    const targetPages = mapPagesToStory([4, 8, 14, 20, 24]).filter(
+      (page) => !pagesWithUniverseCue.has(page)
+    );
     issues.push({
       code: "UNIVERSE_COHESION_WEAK",
       severity: "FAIL",
-      pages: targetPages.length ? targetPages : [8, 14, 20],
+      pages: targetPages.length ? targetPages : mapPagesToStory([8, 14, 20]),
       message: `Universe cohesion is too weak: only ${matchedUniverseCues.size} distinct universe cues detected (min 3).`,
       data: { matchedCues: [...matchedUniverseCues].slice(0, 8) }
     });
@@ -455,8 +468,10 @@ export function localValidateStory(params: {
 
   const allStoryText = pages.map((page) => page.text ?? "").join(" ");
   const archetypeMatches = findArchetypeActionMatches(allStoryText, archetypeProfile);
+  const decisionWindowStart = toStoryPage(17);
+  const decisionWindowEnd = toStoryPage(18);
   const decisionText = pages
-    .filter((page) => page.page >= 17 && page.page <= 18)
+    .filter((page) => page.page >= decisionWindowStart && page.page <= decisionWindowEnd)
     .map((page) => page.text ?? "")
     .join(" ");
   const decisionAligned = includesAnyPhrase(decisionText, [
@@ -467,7 +482,7 @@ export function localValidateStory(params: {
     issues.push({
       code: "ARCHETYPE_BEHAVIOR_GENERIC",
       severity: "FAIL",
-      pages: decisionAligned ? [14, 20] : [17, 18],
+      pages: decisionAligned ? mapPagesToStory([14, 20]) : mapPagesToStory([17, 18]),
       message: !archetypeMatches.length
         ? "Archetype behavior is generic: no aligned micro-action detected."
         : "Decision pages are not aligned with archetype-specific behavior."
@@ -495,7 +510,7 @@ export function localValidateStory(params: {
     issues.push({
       code: issue.code,
       severity: "FAIL",
-      pages: [clampPage(issue.page)],
+      pages: [toStoryPage(issue.page)],
       message: issue.message
     });
   }
@@ -506,7 +521,7 @@ export function localValidateStory(params: {
     issues.push({
       code: "ANCHOR_ITALICS_COUNT_INVALID",
       severity: "FAIL",
-      pages: [15, 19],
+      pages: mapPagesToStory([15, 19]),
       message: `Imaginary voice italic lines must be 2..3 total (got ${allItalicSpans.length}).`
     });
   }

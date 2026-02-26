@@ -15,11 +15,11 @@ function toSafeInt(value: number, fallback: number) {
 
 export function ageProfile(age: number): StoryAgeProfile {
   const safeAge = toSafeInt(age, 7);
-  if (safeAge <= 5) {
+  if (safeAge <= 6) {
     return {
       bucket: "AGE_3_5",
-      minWordsPerSpread: 40,
-      maxWordsPerSpread: 70,
+      minWordsPerSpread: 110,
+      maxWordsPerSpread: 150,
       directives: [
         "Use short, simple sentences",
         "Keep emotions explicit and concrete",
@@ -34,8 +34,8 @@ export function ageProfile(age: number): StoryAgeProfile {
   if (safeAge <= 7) {
     return {
       bucket: "AGE_6_7",
-      minWordsPerSpread: 70,
-      maxWordsPerSpread: 110,
+      minWordsPerSpread: 160,
+      maxWordsPerSpread: 220,
       directives: [
         "Use varied sentence rhythm",
         "Allow one short dialogue occasionally",
@@ -50,8 +50,8 @@ export function ageProfile(age: number): StoryAgeProfile {
   if (safeAge <= 9) {
     return {
       bucket: "AGE_8_9",
-      minWordsPerSpread: 120,
-      maxWordsPerSpread: 170,
+      minWordsPerSpread: 160,
+      maxWordsPerSpread: 220,
       directives: [
         "Require sensory details (sound, texture, light)",
         "Allow rare but pivotal first-person inner thought",
@@ -65,8 +65,8 @@ export function ageProfile(age: number): StoryAgeProfile {
   }
   return {
     bucket: "AGE_10_11",
-    minWordsPerSpread: 150,
-    maxWordsPerSpread: 220,
+    minWordsPerSpread: 250,
+    maxWordsPerSpread: 300,
     directives: [
       "Show internal conflict and ambivalence",
       "Delay resolution so progress feels earned",

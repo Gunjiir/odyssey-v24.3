@@ -15,12 +15,15 @@ import {
 } from "./localValidate.js";
 import { runLlmCritique } from "./llmCritique.js";
 import { runRefinePages } from "./refinePages.js";
+import { runRefinePass } from "./refinePass.js";
 import {
   QA_MAX_CRITIQUE_CALLS,
   QA_MAX_ORDER_COST_EUR,
   QA_MAX_PAGES_TO_REFINE,
   QA_MAX_PASSES,
-  QA_MAX_REFINE_CALLS
+  QA_MAX_REFINE_CALLS,
+  QA_EST_INPUT_TOKEN_COST_EUR,
+  QA_EST_OUTPUT_TOKEN_COST_EUR
 } from "./config.js";
 import { type StoryQaIssue, validateStory } from "./validators.js";
 
@@ -34,6 +37,112 @@ function uniquePages(values: number[]): number[] {
     next.push(page);
   }
   return next;
+}
+
+function normalizeIssuePageToStory(page: number, storyPageCount: number): number {
+  const total = Math.max(1, Math.min(24, Math.trunc(storyPageCount || 12)));
+  const safe = Math.max(1, Math.min(24, Math.trunc(page)));
+  if (safe <= total) return safe;
+  return Math.max(1, Math.min(total, Math.ceil((safe * total) / 24)));
+}
+
+function estimateTokens(text: string): number {
+  return Math.ceil(String(text ?? "").length / 4);
+}
+
+function isTruthy(value: string | undefined): boolean {
+  const normalized = String(value ?? "")
+    .trim()
+    .toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
+}
+
+function shouldRunSplitBatchRewrite(params: {
+  mode: "sim" | "live";
+  llm?: LLMProvider;
+  story: StoryOutput;
+}): boolean {
+  if (params.mode !== "live" || !params.llm) return false;
+  if (isTruthy(process.env.STORY_SPLIT_BATCH_REWRITE_DISABLED)) return false;
+  return Array.isArray(params.story.pages) && params.story.pages.length >= 12;
+}
+
+async function runSplitBatchRewrite(params: {
+  story: StoryOutput;
+  generationInput: GenerationInputV1;
+  mode: "sim" | "live";
+  llm?: LLMProvider;
+}): Promise<{
+  story: StoryOutput;
+  editedPages: number[];
+  llmCalls: number;
+  estimatedTokens: number;
+  estimatedCostEur: number;
+}> {
+  if (!shouldRunSplitBatchRewrite(params)) {
+    return { story: params.story, editedPages: [], llmCalls: 0, estimatedTokens: 0, estimatedCostEur: 0 };
+  }
+
+  let currentStory = params.story;
+  const editedPages: number[] = [];
+  let llmCalls = 0;
+  let estimatedTokensUsed = 0;
+  let estimatedCost = 0;
+  const totalPages = Math.max(1, Math.min(24, Math.trunc(params.story.pages.length || 0)));
+  const splitPoint = Math.max(1, Math.min(totalPages - 1, Math.ceil(totalPages / 2)));
+  const pageBatches =
+    totalPages <= 1
+      ? [Array.from({ length: totalPages }, (_, i) => i + 1)]
+      : [
+          Array.from({ length: splitPoint }, (_, i) => i + 1),
+          Array.from({ length: totalPages - splitPoint }, (_, i) => splitPoint + i + 1)
+        ];
+
+  for (const pagesToFix of pageBatches) {
+    const existingPages = pagesToFix.filter((page) =>
+      currentStory.pages.some((entry) => entry.page === page)
+    );
+    if (!existingPages.length) continue;
+
+    const before = existingPages
+      .map((page) => currentStory.pages.find((entry) => entry.page === page)?.text ?? "")
+      .join("\n");
+
+    const refined = await runRefinePass({
+      story: currentStory,
+      generationInput: params.generationInput,
+      pagesToFix: existingPages,
+      localIssues: [],
+      auditIssues: [],
+      mode: params.mode,
+      llm: params.llm,
+      deltaPercent: 35,
+      maxPagesToFix: Math.max(1, existingPages.length),
+      maxTotalChars: totalPages >= 24 ? 24000 : 16000,
+      maxOutputTokens: totalPages >= 24 ? 4800 : 3200,
+      temperature: 0.45
+    });
+    currentStory = refined.story;
+    editedPages.push(...refined.editedPages);
+    if (refined.mode === "llm") llmCalls += 1;
+
+    const after = refined.editedPages
+      .map((page) => currentStory.pages.find((entry) => entry.page === page)?.text ?? "")
+      .join("\n");
+    const inputTokens = estimateTokens(before);
+    const outputTokens = estimateTokens(after);
+    estimatedTokensUsed += inputTokens + outputTokens;
+    estimatedCost +=
+      inputTokens * QA_EST_INPUT_TOKEN_COST_EUR + outputTokens * QA_EST_OUTPUT_TOKEN_COST_EUR;
+  }
+
+  return {
+    story: currentStory,
+    editedPages: uniquePages(editedPages),
+    llmCalls,
+    estimatedTokens: estimatedTokensUsed,
+    estimatedCostEur: Number(estimatedCost.toFixed(6))
+  };
 }
 
 function mergeIssues(base: StoryQaIssue[], extra: StoryQaIssue[]): StoryQaIssue[] {
@@ -52,8 +161,8 @@ function mergeValidationIssues(
   return mergeIssues(storyIssues, localIssues);
 }
 
-function pagesFromStoryIssues(issues: StoryQaIssue[]): number[] {
-  const pages = issues.map((issue) => Math.max(1, Math.min(24, Math.trunc(issue.page))));
+function pagesFromStoryIssues(issues: StoryQaIssue[], storyPageCount: number): number[] {
+  const pages = issues.map((issue) => normalizeIssuePageToStory(issue.page, storyPageCount));
   return uniquePages(pages).slice(0, QA_MAX_PAGES_TO_REFINE);
 }
 
@@ -215,10 +324,25 @@ export async function runNarrativeQaLoop(params: {
   let passCount = 1;
   let critiqueCalls = 0;
   let refineCalls = 0;
+  let polishCalls = 0;
   let estimatedTokens = 0;
   let estimatedCostEur = 0;
   const editedPages: number[] = [];
   let pagesRequestedUsed: number[] = [];
+
+  const splitRewrite = await runSplitBatchRewrite({
+    story: currentStory,
+    generationInput: params.generationInput,
+    mode: params.mode,
+    llm: params.llm
+  });
+  if (splitRewrite.editedPages.length) {
+    currentStory = splitRewrite.story;
+    editedPages.push(...splitRewrite.editedPages);
+    polishCalls += splitRewrite.llmCalls;
+    estimatedTokens += splitRewrite.estimatedTokens;
+    estimatedCostEur += splitRewrite.estimatedCostEur;
+  }
 
   const localInitial = localValidateStory({
     story: currentStory,
@@ -253,7 +377,7 @@ export async function runNarrativeQaLoop(params: {
     estimatedCostEur += critique.usage.estimatedCostEur;
 
     const fallbackPages = selectPagesForRefine(localInitial);
-    const validatorPages = pagesFromStoryIssues(initialIssues);
+    const validatorPages = pagesFromStoryIssues(initialIssues, currentStory.pages.length);
     const pagesToRefine = validatorPages.length
       ? validatorPages.slice(0, QA_MAX_PAGES_TO_REFINE)
       : uniquePages([...critique.refinePages, ...fallbackPages]).slice(0, QA_MAX_PAGES_TO_REFINE);
@@ -327,7 +451,7 @@ export async function runNarrativeQaLoop(params: {
       pagesEdited: uniqueEditedPages,
       auditCalls: critiqueCalls,
       refineCalls,
-      polishCalls: 0,
+      polishCalls,
       skipped: false,
       passCount,
       estimatedTokens,

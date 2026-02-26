@@ -21,6 +21,13 @@ function toPages(story: StoryOutput | PageLike[]): PageLike[] {
   return Array.isArray(story) ? story : story.pages;
 }
 
+function normalizePageToStory(page: number, totalPages: number): number {
+  const total = Math.max(1, Math.min(24, Math.trunc(totalPages || 12)));
+  const safe = Math.max(1, Math.min(24, Math.trunc(page)));
+  if (safe <= total) return safe;
+  return Math.max(1, Math.min(total, Math.ceil((safe * total) / 24)));
+}
+
 function countWords(text: string): number {
   const matches = String(text ?? "").match(/\p{L}[\p{L}'-]*/gu);
   return matches ? matches.length : 0;
@@ -43,8 +50,10 @@ function hasConsecutivePages(values: number[]): boolean {
 }
 
 function endingItalicSpans(pages: PageLike[]): string[] {
+  const totalPages = Math.max(1, Math.min(24, pages.length || 24));
+  const endingStart = Math.max(1, normalizePageToStory(23, totalPages));
   const endingText = pages
-    .filter((page) => page.page >= 23)
+    .filter((page) => page.page >= endingStart)
     .map((page) => String(page.text ?? ""))
     .join(" ");
   const spans: string[] = [];
@@ -63,6 +72,16 @@ export function validateSymbols(params: {
   usagePlan: SymbolUsagePlan;
 }): SymbolValidationIssue[] {
   const pages = toPages(params.story);
+  const totalPages = Math.max(1, Math.min(24, pages.length || 24));
+  const obstaclePlanPages = params.usagePlan.obstaclePages.map((page) =>
+    normalizePageToStory(page, totalPages)
+  );
+  const directionPlanPages = params.usagePlan.directionPages.map((page) =>
+    normalizePageToStory(page, totalPages)
+  );
+  const lateStart = normalizePageToStory(17, totalPages);
+  const lateEnd = normalizePageToStory(24, totalPages);
+  const endingPage = lateEnd;
   const issues: SymbolValidationIssue[] = [];
   const obstaclePages = pagesContaining(pages, params.symbolPair.obstacleSymbol);
   const directionPages = pagesContaining(pages, params.symbolPair.directionSymbol);
@@ -73,14 +92,14 @@ export function validateSymbols(params: {
   if (obstaclePages.length < 1 || obstaclePages.length > 3) {
     issues.push({
       code: "SYMBOL_OBSTACLE_COUNT_INVALID",
-      page: params.usagePlan.obstaclePages[1] ?? 14,
+      page: obstaclePlanPages[1] ?? normalizePageToStory(14, totalPages),
       message: `Obstacle symbol must appear 1-3 times (got ${obstaclePages.length}).`
     });
   }
   if (directionPages.length < 1 || directionPages.length > 3) {
     issues.push({
       code: "SYMBOL_DIRECTION_COUNT_INVALID",
-      page: params.usagePlan.directionPages[1] ?? 18,
+      page: directionPlanPages[1] ?? normalizePageToStory(18, totalPages),
       message: `Direction symbol must appear 1-3 times (got ${directionPages.length}).`
     });
   }
@@ -88,23 +107,27 @@ export function validateSymbols(params: {
   if (hasConsecutivePages(obstaclePages)) {
     issues.push({
       code: "SYMBOL_OBSTACLE_CONSECUTIVE",
-      page: obstaclePages.find((value, index) => index > 0 && value === obstaclePages[index - 1] + 1) ?? 14,
+      page:
+        obstaclePages.find((value, index) => index > 0 && value === obstaclePages[index - 1] + 1) ??
+        (obstaclePlanPages[1] ?? normalizePageToStory(14, totalPages)),
       message: "Obstacle symbol cannot appear on consecutive pages."
     });
   }
   if (hasConsecutivePages(directionPages)) {
     issues.push({
       code: "SYMBOL_DIRECTION_CONSECUTIVE",
-      page: directionPages.find((value, index) => index > 0 && value === directionPages[index - 1] + 1) ?? 18,
+      page:
+        directionPages.find((value, index) => index > 0 && value === directionPages[index - 1] + 1) ??
+        (directionPlanPages[1] ?? normalizePageToStory(18, totalPages)),
       message: "Direction symbol cannot appear on consecutive pages."
     });
   }
 
-  if (!directionPages.some((page) => page >= 17 && page <= 24)) {
+  if (!directionPages.some((page) => page >= lateStart && page <= lateEnd)) {
     issues.push({
       code: "SYMBOL_DIRECTION_LATE_MISSING",
-      page: params.usagePlan.directionPages[1] ?? 18,
-      message: "Direction symbol must appear at least once in pages 17-24."
+      page: directionPlanPages[1] ?? normalizePageToStory(18, totalPages),
+      message: `Direction symbol must appear at least once in pages ${lateStart}-${lateEnd}.`
     });
   }
 
@@ -120,7 +143,7 @@ export function validateSymbols(params: {
   if (!endingHasSymbolEcho || endingHasLongItalic) {
     issues.push({
       code: "SYMBOL_ENDING_ECHO_MISSING",
-      page: 24,
+      page: endingPage,
       message:
         "Ending italic line must echo direction symbol (or alternate) and stay within 6 words."
     });
@@ -139,4 +162,3 @@ export function validateSymbols(params: {
 
   return issues;
 }
-

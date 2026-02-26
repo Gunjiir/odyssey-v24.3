@@ -25,13 +25,17 @@ export function buildStoryPromptV2(ctx: {
     mode: ctx.promptMode,
     promptVersion: STORY_PROMPT_VERSION,
     locale: input.languages.primary ?? "fr",
-    universeCategory: input.narrative.universeCategory
+    universeCategory: input.narrative.universeCategory,
+    childAge: input.child.age,
+    agingMode: input.aging.mode
   });
   const built = buildStagePrompt("draft", {
     mode: ctx.promptMode,
     promptVersion: STORY_PROMPT_VERSION,
     locale: input.languages.primary ?? "fr",
     universeCategory: input.narrative.universeCategory,
+    childAge: input.child.age,
+    agingMode: input.aging.mode,
     season,
     seasonAddon: ctx.seasonAddon,
     continuityBlock: ctx.continuityBlock,

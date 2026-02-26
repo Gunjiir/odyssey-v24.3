@@ -12,6 +12,30 @@ type OpenAIImageConfig = {
   quality?: string;
 };
 
+function sanitizeOpenAIImagePrompt(rawPrompt: string): { prompt: string; replacements: string[] } {
+  let prompt = String(rawPrompt ?? "");
+  const replacements: string[] = [];
+  const rules: Array<{ pattern: RegExp; replacement: string; label: string }> = [
+    {
+      pattern: /\bpikachu\b/gi,
+      replacement: "doudou jaune",
+      label: "pikachu"
+    },
+    {
+      pattern: /\bpokemon\b/gi,
+      replacement: "creature imaginaire",
+      label: "pokemon"
+    }
+  ];
+  for (const rule of rules) {
+    if (rule.pattern.test(prompt)) {
+      prompt = prompt.replace(rule.pattern, rule.replacement);
+      replacements.push(rule.label);
+    }
+  }
+  return { prompt, replacements };
+}
+
 export class OpenAIImageProvider implements ImageProvider {
   private apiKey: string;
   private baseUrl: string;
@@ -38,9 +62,19 @@ export class OpenAIImageProvider implements ImageProvider {
     }
     const width = params.width ?? 1024;
     const height = params.height ?? 1024;
+    const sanitized = sanitizeOpenAIImagePrompt(params.prompt);
+    if (sanitized.replacements.length) {
+      console.warn(
+        JSON.stringify({
+          event: "openai_image_prompt_sanitized",
+          replacements: sanitized.replacements,
+          replacementCount: sanitized.replacements.length
+        })
+      );
+    }
     const body = {
       model: this.model,
-      prompt: params.prompt,
+      prompt: sanitized.prompt,
       size: `${width}x${height}`,
       ...(this.quality ? { quality: this.quality } : {})
     };
@@ -68,6 +102,24 @@ export class OpenAIImageProvider implements ImageProvider {
               signal: controller.signal
             });
             if (!res.ok) {
+              let apiMessage: string | undefined;
+              let apiType: string | undefined;
+              let apiCode: string | undefined;
+              let apiParam: string | undefined;
+              let responseText: string | undefined;
+              try {
+                responseText = await res.text();
+                if (responseText) {
+                  const parsed = JSON.parse(responseText) as any;
+                  apiMessage =
+                    typeof parsed?.error?.message === "string" ? parsed.error.message : undefined;
+                  apiType = typeof parsed?.error?.type === "string" ? parsed.error.type : undefined;
+                  apiCode = typeof parsed?.error?.code === "string" ? parsed.error.code : undefined;
+                  apiParam = typeof parsed?.error?.param === "string" ? parsed.error.param : undefined;
+                }
+              } catch {
+                // Ignore parse errors; we still expose status/request id.
+              }
               const retryAfterMs = parseRetryAfterMs(res.headers);
               const requestId =
                 res.headers.get("x-request-id") ?? res.headers.get("request-id") ?? undefined;
@@ -76,7 +128,14 @@ export class OpenAIImageProvider implements ImageProvider {
                 code?: string;
                 requestId?: string;
                 retryAfterMs?: number;
+                openaiType?: string;
+                openaiCode?: string;
+                openaiParam?: string;
+                responseText?: string;
               };
+              if (apiMessage) {
+                error.message = `OPENAI_${res.status}: ${apiMessage}`;
+              }
               error.status = res.status;
               error.code =
                 res.status === 429
@@ -86,6 +145,22 @@ export class OpenAIImageProvider implements ImageProvider {
                   : "OPENAI_4XX";
               if (requestId) error.requestId = requestId;
               if (typeof retryAfterMs === "number") error.retryAfterMs = retryAfterMs;
+              if (apiType) error.openaiType = apiType;
+              if (apiCode) error.openaiCode = apiCode;
+              if (apiParam) error.openaiParam = apiParam;
+              if (responseText) error.responseText = responseText.slice(0, 1000);
+              console.error(
+                JSON.stringify({
+                  event: "openai_image_http_error",
+                  status: res.status,
+                  requestId,
+                  retryAfterMs,
+                  openaiType: apiType,
+                  openaiCode: apiCode,
+                  openaiParam: apiParam,
+                  message: apiMessage
+                })
+              );
               throw error;
             }
             const json = (await res.json()) as any;

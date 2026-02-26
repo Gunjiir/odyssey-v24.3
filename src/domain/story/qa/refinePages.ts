@@ -16,6 +16,13 @@ function clampPage(page: number): number {
   return Math.max(1, Math.min(24, Math.trunc(page)));
 }
 
+function normalizePageToStory(page: number, storyPageCount: number): number {
+  const total = Math.max(1, Math.min(24, Math.trunc(storyPageCount || 12)));
+  const safe = clampPage(page);
+  if (safe <= total) return safe;
+  return Math.max(1, Math.min(total, Math.ceil((safe * total) / 24)));
+}
+
 function estimateTokens(text: string): number {
   return Math.ceil(String(text ?? "").length / 4);
 }
@@ -40,7 +47,10 @@ export async function runRefinePages(params: {
     estimatedCostEur: number;
   };
 }> {
-  const pagesToFix = [...new Set(params.pagesToRefine.map(clampPage))].slice(0, QA_MAX_PAGES_TO_REFINE);
+  const storyPageCount = params.story.pages.length;
+  const pagesToFix = [
+    ...new Set(params.pagesToRefine.map((page) => normalizePageToStory(page, storyPageCount)))
+  ].slice(0, QA_MAX_PAGES_TO_REFINE);
   if (!pagesToFix.length) {
     return {
       story: params.story,
@@ -52,7 +62,7 @@ export async function runRefinePages(params: {
 
   const critiqueIssuesByPage = params.critique.issues.flatMap((issue) =>
     issue.pages.map((page) => ({
-      page: clampPage(page),
+      page: normalizePageToStory(page, storyPageCount),
       type: issue.code,
       note: issue.reason,
       fixHint: issue.fix.instruction

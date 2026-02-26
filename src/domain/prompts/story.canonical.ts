@@ -123,7 +123,7 @@ export function buildCanonicalPrompt(
     "- No titles inside pages[].text; title only allowed in top-level \"title\" field.",
     "- pages[].text must contain in-world narrative prose only.",
     "- Each page: 2-3 short paragraphs separated by double line breaks.",
-    "- Keep 70-110 words per page.",
+    "- Use age-aware word targets per page: ages 3-6 => 110-150 words; ages 7-9 => 160-220 words; HEROIQUE (10-12) => 250-300 words.",
     "- No explicit moral lesson sentence.",
     "- Express physical progression using varied concrete actions; avoid repeating identical phrasing.",
     "- Keep one central tangible symbol thread; keep placement guidance subtle; do not force repeated wording.",

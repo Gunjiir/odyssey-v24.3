@@ -123,6 +123,44 @@ function buildNarrativeAnchorsMetadata(
   };
 }
 
+async function buildSessionPhotoRefsMetadata(sessionId: string): Promise<Record<string, unknown> | null> {
+  const assets = await prisma.asset.findMany({
+    where: {
+      sessionId,
+      kind: {
+        in: ["child_photo", "parent_photo", "comfort_object_photo", "pet_photo"]
+      }
+    },
+    select: {
+      id: true,
+      kind: true,
+      url: true,
+      storageKey: true
+    }
+  });
+  if (!assets.length) return null;
+
+  const byKind: Record<string, Array<Record<string, unknown>>> = {};
+  for (const asset of assets) {
+    const row: Record<string, unknown> = { assetId: asset.id };
+    if (typeof asset.url === "string" && asset.url.trim()) {
+      row.url = asset.url.trim();
+    }
+    if (typeof asset.storageKey === "string" && asset.storageKey.trim()) {
+      row.storageKey = asset.storageKey.trim();
+    }
+    if (!byKind[asset.kind]) byKind[asset.kind] = [];
+    byKind[asset.kind].push(row);
+  }
+
+  return {
+    sessionPhotoRefsV1: {
+      capturedAt: new Date().toISOString(),
+      byKind
+    }
+  };
+}
+
 export async function createOrder(
   sessionId: string,
   parentOptions?: unknown,
@@ -331,6 +369,10 @@ export async function markOrderPaid(
   }
   if (parentRefugeMetadata?.narrativeAnchors) {
     metadataJson.narrativeAnchors = parentRefugeMetadata.narrativeAnchors;
+  }
+  const sessionPhotoRefsMetadata = await buildSessionPhotoRefsMetadata(existing.onboardingSessionId);
+  if (sessionPhotoRefsMetadata) {
+    Object.assign(metadataJson, sessionPhotoRefsMetadata);
   }
   const { paid, run } = await prisma.$transaction(async (tx) => {
     const updated = await tx.order.update({

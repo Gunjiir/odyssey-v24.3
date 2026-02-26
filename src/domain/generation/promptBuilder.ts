@@ -116,6 +116,8 @@ export function buildLockedPromptV1(
     promptVersion: STORY_MASTER_PROMPT_VERSION,
     locale: languagePrimary,
     universeCategory: input.narrative.universeCategory,
+    childAge: input.child.age,
+    agingMode: input.aging.mode,
     seasonAddon: seasonAddon ?? null,
     continuityBlock: continuityBlock ?? null,
     inputVarsJson: JSON.stringify(inputVars, null, 2),

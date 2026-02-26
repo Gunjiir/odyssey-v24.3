@@ -4,7 +4,7 @@ import { renderWrapCoverHtml } from "./templates/coverWrap.js";
 import { renderActivityA4Html } from "./templates/activityA4.js";
 import { renderCorrectionsA4Html } from "./templates/correctionsA4.js";
 import { renderHtmlToPdf } from "./pdfRenderer.js";
-import { maxCharsForAge, truncateText } from "./safeText.js";
+import { maxCharsForAge, truncateNarrativeText, truncateText } from "./safeText.js";
 import {
   BOOK_INTERIOR_SPEC,
   WORKBOOK_INTERIOR_SPEC,
@@ -21,6 +21,11 @@ type StoryPage = { page?: number; text?: string };
 type ImageResult = { page?: number; url?: string | null };
 type ActivityPage = { page?: number; index?: number; instructions?: string; type?: string; content?: any };
 type Correction = { page?: number; solution?: string };
+
+function countWordsForPdfDebug(text: string): number {
+  const matches = String(text ?? "").match(/\p{L}[\p{L}'-]*/gu);
+  return matches ? matches.length : 0;
+}
 
 function toImageMap(results: ImageResult[]) {
   const map = new Map<number, string>();
@@ -42,10 +47,16 @@ export async function generateBookPdf(params: {
   locale?: string | null;
 }): Promise<Buffer> {
   const maxChars = maxCharsForAge(params.childAge ?? 7);
+  const truncationEvents: Array<{ page: number | null; beforeChars: number; afterChars: number }> = [];
   const normalizedPages = params.storyPages.map((page) => {
     const text = typeof (page as any)?.text === "string" ? (page as any).text : "";
-    const truncated = truncateText(text, maxChars);
+    const truncated = truncateNarrativeText(text, maxChars);
     if (truncated.truncated) {
+      truncationEvents.push({
+        page: typeof (page as any)?.page === "number" ? (page as any).page : null,
+        beforeChars: text.length,
+        afterChars: truncated.text.length
+      });
       console.warn(
         JSON.stringify({
           event: "pdf.text_truncated"
@@ -55,6 +66,31 @@ export async function generateBookPdf(params: {
     return { ...page, text: truncated.text };
   });
   const imageByPage = toImageMap(params.imageResults);
+  const pageStats = normalizedPages.map((page) => {
+    const text = typeof (page as any)?.text === "string" ? (page as any).text : "";
+    const pageNo = typeof (page as any)?.page === "number" ? (page as any).page : null;
+    return {
+      page: pageNo,
+      chars: text.length,
+      words: countWordsForPdfDebug(text),
+      hasImage: pageNo ? imageByPage.has(pageNo) : false
+    };
+  });
+  console.log(
+    JSON.stringify({
+      event: "pdf.render_input_summary",
+      title: params.title ?? null,
+      childAge: params.childAge ?? null,
+      totalPages: params.totalPages ?? null,
+      locale: params.locale ?? "fr",
+      pages: normalizedPages.length,
+      imageResults: params.imageResults.length,
+      maxCharsPerPage: maxChars,
+      truncatedPages: truncationEvents.map((item) => item.page).filter((v) => v !== null),
+      firstPage: pageStats[0] ?? null,
+      lastPage: pageStats[pageStats.length - 1] ?? null
+    })
+  );
   const html = renderBookA5Html({
     title: params.title,
     pages: normalizedPages,
@@ -64,6 +100,13 @@ export async function generateBookPdf(params: {
     padToTotalPages: params.totalPages,
     locale: params.locale ?? "fr"
   });
+  console.log(
+    JSON.stringify({
+      event: "pdf.render_html_ready",
+      htmlChars: html.length,
+      pages: normalizedPages.length
+    })
+  );
   const bookWidth = BOOK_INTERIOR_SPEC.trimMm.width + BOOK_INTERIOR_SPEC.bleedMm * 2;
   const bookHeight = BOOK_INTERIOR_SPEC.trimMm.height + BOOK_INTERIOR_SPEC.bleedMm * 2;
   return renderHtmlToPdf({ html, widthMm: bookWidth, heightMm: bookHeight, printBackground: true });

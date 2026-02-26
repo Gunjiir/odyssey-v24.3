@@ -86,7 +86,7 @@ export function sanitizeRenderNarrativeText(
   if (safe) return safe;
   const normalizedLocale = String(locale ?? "fr").toLowerCase();
   if (normalizedLocale.startsWith("fr")) {
-    return "Le heros avance d'un pas choisi.";
+    return "L'enfant avance d'un pas choisi.";
   }
-  return "The hero takes one chosen step.";
+  return "The child takes one chosen step.";
 }

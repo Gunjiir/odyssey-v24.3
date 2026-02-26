@@ -21,6 +21,8 @@ export type PromptContext = {
   promptVersion?: string | null;
   locale?: string;
   universeCategory?: string | null;
+  childAge?: number | null;
+  agingMode?: "COCON" | "ACTION" | "HEROIQUE" | string | null;
   season?: string | null;
   seasonAddon?: string | null;
   continuityBlock?: string | null;
@@ -46,6 +48,67 @@ function normalizeForSpace(text: string, universeCategory?: string | null): stri
     .replace(/\bgrotte\b/gi, "dome")
     .replace(/\brivage\b/gi, "observation deck")
     .replace(/\bjardin\b/gi, "orbital station");
+}
+
+type PromptAgingMode = "COCON" | "ACTION" | "HEROIQUE";
+
+function parseAge(value: unknown): number | null {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.trunc(n);
+}
+
+function parseAgingMode(value: unknown): PromptAgingMode | null {
+  const raw = String(value ?? "")
+    .trim()
+    .toUpperCase();
+  if (raw === "COCON" || raw === "ACTION" || raw === "HEROIQUE") return raw;
+  return null;
+}
+
+function parsePromptInputVars(
+  inputVarsJson: string | null | undefined
+): { childAge: number | null; agingMode: PromptAgingMode | null } {
+  if (!inputVarsJson) return { childAge: null, agingMode: null };
+  try {
+    const parsed = JSON.parse(inputVarsJson) as any;
+    return {
+      childAge: parseAge(parsed?.CHILD_AGE ?? parsed?.child?.age),
+      agingMode: parseAgingMode(parsed?.AGING_MODE ?? parsed?.aging?.mode)
+    };
+  } catch {
+    return { childAge: null, agingMode: null };
+  }
+}
+
+function resolvePageWordTarget(context: PromptContext): {
+  min: number;
+  max: number;
+  source: string;
+} {
+  const parsed = parsePromptInputVars(context.inputVarsJson);
+  const childAge = parseAge(context.childAge) ?? parsed.childAge;
+  const agingMode = parseAgingMode(context.agingMode) ?? parsed.agingMode;
+
+  if (agingMode === "HEROIQUE" || (childAge !== null && childAge >= 10)) {
+    return { min: 250, max: 300, source: "HEROIQUE/10-12" };
+  }
+  if (childAge !== null) {
+    if (childAge <= 6) return { min: 110, max: 150, source: "age<=6" };
+    if (childAge <= 9) return { min: 160, max: 220, source: "age7-9" };
+  }
+  if (agingMode === "COCON") return { min: 110, max: 150, source: "COCON" };
+  if (agingMode === "ACTION") return { min: 160, max: 220, source: "ACTION" };
+  return { min: 160, max: 220, source: "default" };
+}
+
+function buildPageShapeRule(context: PromptContext): string {
+  const target = resolvePageWordTarget(context);
+  return [
+    'pages[].text must be 2-3 short paragraphs separated by "\\n\\n".',
+    "Age-aware target word counts per page: ages 3-6 => 110-150 words; ages 7-9 => 160-220 words; HEROIQUE (typically 10-12) => 250-300 words.",
+    `For this request, target ${target.min}-${target.max} words per page.`
+  ].join(" ");
 }
 
 function section(
@@ -87,7 +150,7 @@ export function buildBaseSpec(context: PromptContext): PromptSpec {
       "page_shape_rule",
       "core",
       30,
-      "pages[].text must be 2-3 short paragraphs separated by \"\\n\\n\" and target 70-110 words per page.",
+      buildPageShapeRule(context),
       { prodKeep: true }
     ),
     section(

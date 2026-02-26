@@ -265,20 +265,20 @@ export function buildRefugeInsertionLine(params: {
   const locale = normalizeLocale(params.locale);
   if (locale.startsWith("fr")) {
     if (params.kind === "failure") {
-      return `La phrase est revenue: "${phrase}" ... et le heros a pose le pied, juste une fois.`;
+      return `La phrase est revenue: "${phrase}" ... et l'enfant a pose le pied, juste une fois.`;
     }
     if (params.kind === "decision") {
       return `${name} disait parfois: "${phrase}" Pas comme une promesse. Comme un point d'appui pour agir.`;
     }
-    return `A la fin, "${phrase}" est restee en echo discret, pendant que le heros continuait d'avancer.`;
+    return `A la fin, "${phrase}" est restee en echo discret, pendant que l'enfant continuait d'avancer.`;
   }
   if (params.kind === "failure") {
-    return `The line returned: "${phrase}" and the hero took one small step.`;
+    return `The line returned: "${phrase}" and the child took one small step.`;
   }
   if (params.kind === "decision") {
     return `${name} once said: "${phrase}" Not as a promise, but as a steady foothold for action.`;
   }
-  return `At the end, "${phrase}" remained as a quiet echo while the hero kept moving forward.`;
+  return `At the end, "${phrase}" remained as a quiet echo while the child kept moving forward.`;
 }
 
 function escapeRegex(text: string): string {

@@ -160,7 +160,7 @@ export function replaceBannedPhrases(text: string, locale: string | null | undef
   const patterns = [...localePatterns, ...GLOBAL_BANNED_PATTERNS];
   let next = String(text ?? "");
   for (const pattern of patterns) {
-    next = next.replace(pattern, "the uncertainty remains, and the hero keeps moving with care");
+    next = next.replace(pattern, "the uncertainty remains, and the child keeps moving with care");
   }
   return next.replace(/\s+/g, " ").trim();
 }
@@ -175,6 +175,13 @@ function includesAnyPhrase(text: string, candidates: string[]): boolean {
   return candidates.some((candidate) =>
     normalized.includes(String(candidate ?? "").toLowerCase())
   );
+}
+
+function normalizePageToStory(page: number, storyPageCount: number): number {
+  const total = Math.max(1, Math.min(24, Math.trunc(storyPageCount || 12)));
+  const safe = Math.max(1, Math.min(24, Math.trunc(page)));
+  if (safe <= total) return safe;
+  return Math.max(1, Math.min(total, Math.ceil((safe * total) / 24)));
 }
 
 function validateWordRanges(
@@ -323,6 +330,7 @@ function validateSymbol(
   const cleanSymbol = String(symbolName ?? "").trim();
   if (!cleanSymbol) return;
   const symbolLower = cleanSymbol.toLowerCase();
+  const totalPages = Math.max(1, Math.min(24, story.pages.length || 12));
   const pagesWithSymbol = story.pages.filter((page) =>
     String(page.text ?? "").toLowerCase().includes(symbolLower)
   );
@@ -336,7 +344,7 @@ function validateSymbol(
     });
   }
   if (pagesWithSymbol.length < 3) {
-    for (const targetPage of [12, 19, 24]) {
+    for (const targetPage of [12, 19, 24].map((page) => normalizePageToStory(page, totalPages))) {
       issues.push({
         page: targetPage,
         code: "SYMBOL_LOW_OCCURRENCE",
@@ -355,18 +363,25 @@ function validateFearIntegration(
 ): void {
   const fear = ctx.fearMotif;
   if (!fear) return;
+  const totalPages = Math.max(1, Math.min(24, story.pages.length || 12));
   const plan = ctx.motifPlan?.fear ?? {
     failurePage: 14,
     decisionPage: 17,
     climaxPage: 21,
     resolutionPage: 24
   };
+  const failureStart = normalizePageToStory(13, totalPages);
+  const failureEnd = normalizePageToStory(16, totalPages);
+  const actionDecisionStart = normalizePageToStory(17, totalPages);
+  const actionDecisionEnd = normalizePageToStory(18, totalPages);
+  const actionClimaxStart = normalizePageToStory(19, totalPages);
+  const actionClimaxEnd = normalizePageToStory(22, totalPages);
 
-  const failurePages = story.pages.filter((page) => page.page >= 13 && page.page <= 16);
+  const failurePages = story.pages.filter((page) => page.page >= failureStart && page.page <= failureEnd);
   const failureText = failurePages.map((page) => page.text ?? "").join(" ");
   if (!includesAnyPhrase(failureText, [...fear.triggers, ...fear.microActions])) {
     issues.push({
-      page: plan.failurePage,
+      page: normalizePageToStory(plan.failurePage, totalPages),
       code: "FEAR_TRIGGER_MISSING",
       message: "Fear trigger/micro-action is missing in failure segment",
       suggestion: "Show a concrete trigger and one grounding micro-action."
@@ -374,12 +389,14 @@ function validateFearIntegration(
   }
 
   const actionPages = story.pages.filter(
-    (page) => (page.page >= 17 && page.page <= 18) || (page.page >= 19 && page.page <= 22)
+    (page) =>
+      (page.page >= actionDecisionStart && page.page <= actionDecisionEnd) ||
+      (page.page >= actionClimaxStart && page.page <= actionClimaxEnd)
   );
   const actionText = actionPages.map((page) => page.text ?? "").join(" ");
   if (!includesAnyPhrase(actionText, fear.microActions)) {
     issues.push({
-      page: plan.decisionPage,
+      page: normalizePageToStory(plan.decisionPage, totalPages),
       code: "FEAR_DECISION_ACTION_MISSING",
       message: "Fear is not transformed through a decision-linked action",
       suggestion: "Add one chosen action in decision or climax pages."
@@ -389,7 +406,7 @@ function validateFearIntegration(
   const allText = story.pages.map((page) => page.text ?? "").join(" ");
   if (includesAnyPhrase(allText, fear.avoidPhrases)) {
     issues.push({
-      page: plan.resolutionPage,
+      page: normalizePageToStory(plan.resolutionPage, totalPages),
       code: "BANNED_REASSURANCE",
       message: "Fear integration uses reassurance cliches",
       suggestion: "Keep uncertainty and focus on action instead of reassurance loops."
@@ -404,6 +421,7 @@ function validatePassionIntegration(
 ): void {
   const motifs = Array.isArray(ctx.passionMotifs) ? ctx.passionMotifs : [];
   if (!motifs.length) return;
+  const totalPages = Math.max(1, Math.min(24, story.pages.length || 12));
   const fullText = story.pages.map((page) => page.text ?? "").join(" ");
   for (const motif of motifs) {
     if (
@@ -419,7 +437,7 @@ function validatePassionIntegration(
     const labelCount = countLiteralOccurrences(fullText, motif.label);
     if (labelCount > 2) {
       issues.push({
-        page: 24,
+        page: normalizePageToStory(24, totalPages),
         code: "PASSION_LABEL_OVERUSED",
         message: `Passion label overused for ${motif.label} (${labelCount} > 2)`,
         suggestion: "Reduce explicit label mentions and rely on motif details."

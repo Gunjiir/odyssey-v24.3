@@ -126,6 +126,7 @@ export type SpreadSceneryDirective = {
   };
   composition: "wide" | "medium" | "close";
   lighting: string;
+  contrast: string;
 };
 
 type UniverseVisualProfile = {
@@ -254,25 +255,26 @@ export function getUniverseVisualProfile(universeId: string | null | undefined):
   const token = normalizeUniverseToken(universeId);
   const tint =
     token.includes("FOREST")
-      ? "moss green and amber glints"
+      ? "moss green, fern teal, and cool blue glints"
       : token.includes("OCEAN") || token.includes("SEA")
-      ? "deep cobalt and sea-glass teal"
+      ? "deep cobalt, sea-glass teal, and crisp white highlights"
       : token.includes("SPACE") || token.includes("COSMOS")
-      ? "night indigo and star-silver"
+      ? "night indigo, blue-violet, and star-silver"
       : token.includes("DESERT") || token.includes("DUNE")
-      ? "sandstone ochre and dusk bronze"
-      : "night blue and warm gold";
+      ? "sandstone beige with cobalt-shadow accents and restrained bronze"
+      : "deep blue, teal, and cool silver accents";
   return {
-    baseStyle: "premium painterly children's book illustration, epic but gentle, luminous within shadow",
-    paletteNotes: `night blue and gold foundation with ${tint}`,
+    baseStyle:
+      "premium painterly children's book illustration, epic but gentle, luminous within shadow, neutral-to-cool color balance, clean RGB separation",
+    paletteNotes: `cool-balanced storybook palette with richer blues and teals, restrained warm accents only, ${tint}`,
     calm: {
-      lighting: "diffuse dusk light, soft edge highlights",
-      contrast: "low to medium contrast",
+      lighting: "diffuse skylight with gentle cool fill, soft edge highlights",
+      contrast: "medium contrast with clean color separation",
       camera: "wide"
     },
     intense: {
-      lighting: "deeper twilight glow, sculpted highlights",
-      contrast: "medium contrast with protected shadows",
+      lighting: "deeper twilight glow with cooler shadows, sculpted highlights",
+      contrast: "medium to high contrast with protected shadows and clear RGB separation",
       camera: "medium"
     },
     borderAccentColor: accentColorForUniverse(universeId)
@@ -281,11 +283,11 @@ export function getUniverseVisualProfile(universeId: string | null | undefined):
 
 function fallbackIdentityOutfit(universeId: string | null | undefined): string {
   const token = normalizeUniverseToken(universeId);
-  if (token.includes("FOREST")) return "storybook travel outfit with moss-and-gold trim";
+  if (token.includes("FOREST")) return "storybook travel outfit with moss-and-teal trim";
   if (token.includes("OCEAN") || token.includes("SEA")) return "storybook travel outfit with deep-blue trim";
   if (token.includes("SPACE") || token.includes("COSMOS")) return "storybook travel outfit with indigo-silver trim";
-  if (token.includes("DESERT") || token.includes("DUNE")) return "storybook travel outfit with ochre-bronze trim";
-  return "storybook travel outfit with midnight-blue and gold trim";
+  if (token.includes("DESERT") || token.includes("DUNE")) return "storybook travel outfit with sandstone and cobalt trim";
+  return "storybook travel outfit with midnight-blue and silver trim";
 }
 
 function toAgeLook(age: number): string {
@@ -479,6 +481,7 @@ function fallbackIdentityStyleLock(palette: string): CharacterIdentitySpec["styl
     ],
     palette,
     renderingNotes: "soft brush texture, gentle contrast, stable facial readability"
+      .replace("gentle contrast", "clean medium contrast, cooler shadow balance"),
   };
 }
 
@@ -1331,7 +1334,8 @@ export function buildSpreadSceneryDirectives(params: {
             }
           : undefined,
       composition,
-      lighting: pace === "CALM" ? universeProfile.calm.lighting : universeProfile.intense.lighting
+      lighting: pace === "CALM" ? universeProfile.calm.lighting : universeProfile.intense.lighting,
+      contrast: pace === "CALM" ? universeProfile.calm.contrast : universeProfile.intense.contrast
     });
   }
   return directives;
@@ -1390,6 +1394,85 @@ function composeIdentityAnchor(spec: CharacterIdentitySpec): string {
     .join(", ");
 }
 
+function compactNarrativeCue(value: string | null | undefined, maxChars: number): string {
+  const normalized = toSafeString(value)
+    .replace(/\r\n/g, "\n")
+    .replace(/\n+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/["“”]/g, "")
+    .trim();
+  if (!normalized) return "";
+  if (normalized.length <= maxChars) return normalized;
+  const head = normalized.slice(0, Math.max(0, maxChars - 1)).trimEnd();
+  const boundary = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+  const cut = boundary >= Math.floor(head.length * 0.55) ? head.slice(0, boundary + 1).trimEnd() : head;
+  return `${cut}\u2026`;
+}
+
+function narrativeCueSentence(params: {
+  storyText?: string | null;
+  sceneDescription?: string | null;
+  actionHint?: string | null;
+}): string {
+  const parts = [
+    compactNarrativeCue(params.sceneDescription, 140),
+    compactNarrativeCue(params.actionHint, 120),
+    compactNarrativeCue(params.storyText, 220)
+  ].filter(Boolean);
+  if (!parts.length) return "Follow the page narrative cue faithfully; keep the same concrete action and emotion.";
+  return `Narrative cue for this page: ${parts.join(" | ")}. Keep the illustration faithful to this moment.`;
+}
+
+function companionPresenceSentence(params: {
+  companionName?: string | null;
+  comfortObjectName?: string | null;
+  petName?: string | null;
+  parentName?: string | null;
+  includeCompanion?: boolean;
+}): string {
+  const companionName = toSafeString(params.companionName);
+  const comfortObjectName = toSafeString(params.comfortObjectName);
+  const petName = toSafeString(params.petName);
+  const parentName = toSafeString(params.parentName);
+  const companionLabels = [companionName, comfortObjectName, petName].filter(Boolean);
+  const parentLabel = parentName || "the parent";
+
+  if (params.includeCompanion && companionLabels.length) {
+    return `Show ${companionLabels.join(" / ")} with the child in this spread (visible and supportive, not off-screen).`;
+  }
+  if (params.includeCompanion) {
+    return "Avoid a solo composition: include a visible supportive companion cue with the child.";
+  }
+  if (companionLabels.length) {
+    return `Prefer at least one relational cue (${companionLabels.join(" / ")}) when composition allows; avoid repeated solo-only framing across the book.`;
+  }
+  return `If the page cue implies caregiver presence, include ${parentLabel} as a gentle background figure rather than leaving the child isolated.`;
+}
+
+function seriesStyleLockSentence(identitySpec: CharacterIdentitySpec): string {
+  const medium = toSafeString(identitySpec.styleLock.medium);
+  const realism = toSafeString(identitySpec.styleLock.realism);
+  const palette = toSafeString(identitySpec.styleLock.palette);
+  const renderingNotes = toSafeString(identitySpec.styleLock.renderingNotes);
+  const rules = Array.isArray(identitySpec.styleLock.consistencyRules)
+    ? identitySpec.styleLock.consistencyRules
+        .map((rule) => toSafeString(rule))
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
+  return [
+    "Series style lock across the whole book: keep one premium art direction on every spread, with no style reset.",
+    medium ? `Medium: ${medium}.` : "",
+    realism ? `Realism level: ${realism}.` : "",
+    palette ? `Keep the same palette family (${palette}); vary scene accents only.` : "",
+    renderingNotes ? `Rendering notes: ${renderingNotes}.` : "",
+    rules.length ? `Consistency rules: ${rules.join(" ")}` : "",
+    "Maintain stable brushwork, color grading, and character design continuity page to page."
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export function buildSceneryPrompt(params: {
   provider: ProviderName;
   mode: "IDENTITY" | "SCENERY";
@@ -1397,16 +1480,47 @@ export function buildSceneryPrompt(params: {
   directive: SpreadSceneryDirective;
   universeProfile: UniverseVisualProfile;
   childName?: string | null;
+  storyText?: string | null;
+  sceneDescription?: string | null;
+  actionHint?: string | null;
+  companionName?: string | null;
+  comfortObjectName?: string | null;
+  petName?: string | null;
+  parentName?: string | null;
+  includeCompanion?: boolean;
 }): ProviderPromptPackage {
   const childName = toSafeString(params.childName) || "the child hero";
   const identityAnchor = composeIdentityAnchor(params.identitySpec);
-  const sharedStyle = `${params.universeProfile.baseStyle}; palette: ${params.identitySpec.styleLock.palette}.`;
+  const sharedStyle = [
+    params.universeProfile.baseStyle,
+    `series palette anchor: ${params.identitySpec.styleLock.palette}`,
+    params.identitySpec.styleLock.renderingNotes
+  ]
+    .map((part) => toSafeString(part))
+    .filter(Boolean)
+    .join("; ");
   const mood = `${params.directive.beat}, ${params.directive.emotion}, ${params.directive.action}.`;
-  const sceneCore = `${sharedStyle} ${mood} composition ${params.directive.composition}, lighting ${params.directive.lighting}.`;
+  const sceneCore = `${sharedStyle} ${mood} composition ${params.directive.composition}, lighting ${params.directive.lighting}, ${params.directive.contrast}.`;
+  const seriesStyleLockLine = seriesStyleLockSentence(params.identitySpec);
+  const universeAccentLine = `Universe accents for this spread: ${params.directive.universeVisual}. Treat these as scene accents only, never a full style or palette reset.`;
+  const colorBalanceLine =
+    "Color direction: cooler blue/teal balance, stronger RGB contrast, neutral whites, avoid orange/amber/sepia wash.";
   const modeLine = promptModeLabel(params.mode);
   const symbolLine = symbolSentence(params.directive);
   const totemLine = totemSentence(params.directive);
   const parentCameoLine = parentCameoSentence(params.directive);
+  const cueLine = narrativeCueSentence({
+    storyText: params.storyText,
+    sceneDescription: params.sceneDescription,
+    actionHint: params.actionHint
+  });
+  const companionLine = companionPresenceSentence({
+    companionName: params.companionName,
+    comfortObjectName: params.comfortObjectName,
+    petName: params.petName,
+    parentName: params.parentName,
+    includeCompanion: params.includeCompanion
+  });
 
   if (isReplicateProvider(params.provider)) {
     const replicatePrompt = enforceNoRawEnums(
@@ -1418,8 +1532,13 @@ export function buildSceneryPrompt(params: {
         `spread ${params.directive.spreadIndex}`,
         `camera ${params.directive.composition}`,
         `lighting ${params.directive.lighting}`,
-        `palette ${params.directive.universeVisual}`,
+        `contrast ${params.directive.contrast}`,
+        seriesStyleLockLine,
+        universeAccentLine,
+        colorBalanceLine,
         `emotion ${params.directive.emotion}`,
+        cueLine,
+        companionLine,
         symbolLine,
         totemLine,
         parentCameoLine,
@@ -1428,7 +1547,8 @@ export function buildSceneryPrompt(params: {
     );
     return {
       prompt: replicatePrompt,
-      negativePrompt: "text, letters, watermark, logo, photorealistic, extra fingers, distorted face, gore",
+      negativePrompt:
+        "text, letters, watermark, logo, photorealistic, extra fingers, distorted face, gore, orange cast, amber wash, sepia filter, monochrome warm tint",
       params: {
         seed: (params.identitySpec.provider.replicateSeed ?? 101) + params.directive.spreadIndex,
         guidanceScale: params.identitySpec.provider.replicateGuidance ?? 4.8
@@ -1441,10 +1561,15 @@ export function buildSceneryPrompt(params: {
       "Full-page illustration for a premium children's storybook.",
       sceneCore,
       `${childName} must remain visually consistent: ${identityAnchor}.`,
+      seriesStyleLockLine,
       `Primary intent: ${modeLine}.`,
+      universeAccentLine,
+      cueLine,
+      companionLine,
       symbolLine,
       totemLine,
       parentCameoLine,
+      colorBalanceLine,
       "Epic but gentle atmosphere, luminous within shadow.",
       "No text, no letters, no logos, no watermark, no photorealism."
     ].join(" ")
