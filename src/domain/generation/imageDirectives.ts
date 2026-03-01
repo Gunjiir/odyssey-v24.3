@@ -12,6 +12,9 @@ import {
 
 const directiveTextSchema = z.string().trim().min(1).max(240);
 const directiveTokenSchema = z.string().trim().min(1).max(80);
+const partialDirectiveTextSchema = z
+  .union([z.string().trim().min(1), z.null(), z.undefined()])
+  .transform((value) => normalizeText(value) || undefined);
 
 export const imageDirectiveContinuitySchema = z
   .object({
@@ -38,9 +41,9 @@ export const imageDirectiveSchema = z
 
 const partialImageDirectiveContinuitySchema = z
   .object({
-    hero_markers: z.string().trim().min(1).max(180).optional(),
-    outfit_or_markers: z.string().trim().min(1).max(180).optional(),
-    recurring_object: z.string().trim().min(1).max(120).optional()
+    hero_markers: partialDirectiveTextSchema,
+    outfit_or_markers: partialDirectiveTextSchema,
+    recurring_object: partialDirectiveTextSchema
   })
   .strict()
   .transform((value) => ({
@@ -51,14 +54,14 @@ const partialImageDirectiveContinuitySchema = z
 export const partialImageDirectiveSchema = z
   .object({
     spread: z.number().int().min(1).max(12),
-    subject: directiveTextSchema.optional(),
-    setting: directiveTextSchema.optional(),
-    visible_action: directiveTextSchema.optional(),
-    visible_emotion: directiveTextSchema.optional(),
+    subject: partialDirectiveTextSchema,
+    setting: partialDirectiveTextSchema,
+    visible_action: partialDirectiveTextSchema,
+    visible_emotion: partialDirectiveTextSchema,
     required_props: z.array(directiveTokenSchema).max(6).optional(),
     continuity: partialImageDirectiveContinuitySchema.optional(),
-    composition: directiveTextSchema.optional(),
-    lighting: directiveTextSchema.optional(),
+    composition: partialDirectiveTextSchema,
+    lighting: partialDirectiveTextSchema,
     palette_words: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
     avoid: z.array(directiveTokenSchema).max(30).optional()
   })

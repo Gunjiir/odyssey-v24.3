@@ -2053,6 +2053,7 @@ export async function generateStory(params: {
     .toLowerCase();
   const densityProfile = ageProfile(params.generationInput.child.age);
   const hardWordTolerance = 25;
+  const mustIncludeAliases = createMustIncludeAliasMap(params.generationInput);
   const warnings: StoryWarningItem[] = [];
   const rawStageOutputs: string[] = [];
   const parsedStageOutputs: Record<string, unknown> = {};
@@ -2150,6 +2151,13 @@ export async function generateStory(params: {
     return { min, max };
   };
 
+  const storageHardWindow =
+    params.generationInput.aging.mode === "COCON"
+      ? { min: 80, max: 185 }
+      : params.generationInput.aging.mode === "HEROIQUE"
+      ? { min: 210, max: 355 }
+      : { min: 125, max: 265 };
+
   const emitStageLog = (
     event:
       | "PLAN_OK"
@@ -2157,7 +2165,9 @@ export async function generateStory(params: {
       | "WRITE_5_8_OK"
       | "WRITE_9_12_OK"
       | "DENSITY_REPAIR_OK"
-      | "BOUNDARY_REPAIR_OK",
+      | "BOUNDARY_REPAIR_OK"
+      | "LOCAL_STORAGE_STABILIZE_OK"
+      | "LOCAL_STORAGE_RETRY_OK",
     extra: Record<string, unknown> = {}
   ) => {
     console.log(
@@ -2350,6 +2360,24 @@ export async function generateStory(params: {
     const spreadSet = new Set(spreads);
     const candidates = parseJsonCandidates(raw);
     let lastIssue: unknown = null;
+    const normalizeStageSceneSummaries = (source: unknown, pageField: "spread" | "page") =>
+      Array.isArray(source)
+        ? source
+            .filter((summary) => spreadSet.has(Number((summary as Record<string, unknown>)[pageField])))
+            .map((summary) => {
+              const record = summary as Record<string, unknown>;
+              const spread = Number(record[pageField]);
+              return {
+                ...record,
+                spread,
+                beat_tag:
+                  typeof record.beat_tag === "string" && record.beat_tag
+                    ? record.beat_tag
+                    : expectedBeatTagForSpread(spread),
+                must_include: normalizeMustIncludeValue(record.must_include, mustIncludeAliases)
+              };
+            })
+        : undefined;
     const salvageSegmentScenes = (value: unknown) => {
       const sourceScenes = Array.isArray(value) ? value : [];
       return sourceScenes
@@ -2394,18 +2422,9 @@ export async function generateStory(params: {
             );
       return segmentSchema.parse({
         scenes,
-        scene_summaries: Array.isArray(payload.scene_summaries)
-          ? payload.scene_summaries.filter((summary) =>
-              spreadSet.has(Number((summary as Record<string, unknown>).spread))
-            )
-          : Array.isArray(payload.page_summaries)
-          ? payload.page_summaries
-              .filter((summary) => spreadSet.has(Number((summary as Record<string, unknown>).page)))
-              .map((summary) => ({
-                ...(summary as Record<string, unknown>),
-                spread: Number((summary as Record<string, unknown>).page)
-              }))
-          : undefined,
+        scene_summaries:
+          normalizeStageSceneSummaries(payload.scene_summaries, "spread") ??
+          normalizeStageSceneSummaries(payload.page_summaries, "page"),
         image_directives: Array.isArray(payload.image_directives)
           ? payload.image_directives.filter((directive) =>
               spreadSet.has(Number((directive as Record<string, unknown>).spread))
@@ -2441,11 +2460,7 @@ export async function generateStory(params: {
         const scenes = salvageSegmentScenes(Array.isArray(record.scenes) ? record.scenes : []);
         return segmentSchema.parse({
           scenes,
-          scene_summaries: Array.isArray(record.scene_summaries)
-            ? record.scene_summaries.filter((summary) =>
-                spreadSet.has(Number((summary as Record<string, unknown>).spread))
-              )
-            : undefined,
+          scene_summaries: normalizeStageSceneSummaries(record.scene_summaries, "spread"),
           image_directives: Array.isArray(record.image_directives)
             ? record.image_directives.filter((directive) =>
                 spreadSet.has(Number((directive as Record<string, unknown>).spread))
@@ -2846,6 +2861,20 @@ export async function generateStory(params: {
     return Array.from(spreads).sort((left, right) => left - right);
   };
 
+  const collectStorageWordWindowSpreadsFromIssues = (issues: readonly z.ZodIssue[]) => {
+    const spreads = new Set<number>();
+    for (const issue of issues) {
+      const message = String(issue.message ?? "");
+      if (!/scene\s+\d+\s+words outside hard window/i.test(message)) continue;
+      const match = message.match(/scene\s+(\d+)/i);
+      if (!match) continue;
+      const spread = Number(match[1]);
+      if (!Number.isFinite(spread) || spread < 1 || spread > totalSpreads) continue;
+      spreads.add(spread);
+    }
+    return Array.from(spreads).sort((left, right) => left - right);
+  };
+
   const collectStorageDensityRepairSpreads = (story: StoryOutput) => {
     const parseResult = finalStorageSchema.safeParse(story);
     if (parseResult.success) return [] as number[];
@@ -3002,6 +3031,216 @@ export async function generateStory(params: {
     return acceptedSpreads;
   };
 
+  type StorySceneRecord = z.infer<typeof storySceneSchema>;
+
+  const registerSceneCandidates = (
+    candidatesBySpread: Map<number, StorySceneRecord[]>,
+    scenes: StorySceneRecord[]
+  ) => {
+    for (const scene of scenes) {
+      const candidates = candidatesBySpread.get(scene.spread) ?? [];
+      const nextText = joinSceneBlocks(scene.blocks);
+      if (!candidates.some((candidate) => joinSceneBlocks(candidate.blocks) === nextText)) {
+        candidates.push(scene);
+      }
+      candidatesBySpread.set(scene.spread, candidates);
+    }
+  };
+
+  const splitSceneSentences = (text: string) =>
+    normalizeWhitespace(String(text ?? ""))
+      .replace(/\r\n/g, "\n")
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map((sentence) => normalizeWhitespace(sentence))
+      .filter(Boolean);
+
+  const normalizeSentenceKey = (sentence: string) =>
+    normalizeWhitespace(sentence)
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s'-]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const ensureSentencePunctuation = (sentence: string) => {
+    const normalized = normalizeWhitespace(sentence);
+    if (!normalized) return "";
+    return /[.!?]$/.test(normalized) ? normalized : `${normalized}.`;
+  };
+
+  const sceneHardRangeForSummary = (summary: z.infer<typeof planSummarySchema>) => ({
+    min: Math.max(storageHardWindow.min, summary.target_word_range.min - hardWordTolerance),
+    max: Math.min(storageHardWindow.max, summary.target_word_range.max + hardWordTolerance)
+  });
+
+  const scoreSceneForStorage = (
+    scene: StorySceneRecord,
+    summary: z.infer<typeof planSummarySchema>
+  ) => {
+    const words = sceneWordCount(scene);
+    const hardRange = sceneHardRangeForSummary(summary);
+    const hardDistance = wordDistanceToTargetRange(words, hardRange);
+    const targetDistance = wordDistanceToTargetRange(words, summary.target_word_range);
+    return {
+      words,
+      hardDistance,
+      targetDistance
+    };
+  };
+
+  const chooseBestSceneForStorage = (
+    currentScene: StorySceneRecord,
+    candidates: StorySceneRecord[],
+    summary: z.infer<typeof planSummarySchema>
+  ) => {
+    const ranked = [currentScene, ...candidates].sort((left, right) => {
+      const leftScore = scoreSceneForStorage(left, summary);
+      const rightScore = scoreSceneForStorage(right, summary);
+      if (leftScore.hardDistance !== rightScore.hardDistance) {
+        return leftScore.hardDistance - rightScore.hardDistance;
+      }
+      if (leftScore.targetDistance !== rightScore.targetDistance) {
+        return leftScore.targetDistance - rightScore.targetDistance;
+      }
+      if (leftScore.words !== rightScore.words) {
+        return rightScore.words - leftScore.words;
+      }
+      return 0;
+    });
+    return ranked[0] ?? currentScene;
+  };
+
+  const buildStorageStableScene = (params: {
+    scene: StorySceneRecord;
+    candidates: StorySceneRecord[];
+    summary: z.infer<typeof planSummarySchema>;
+  }): StorySceneRecord => {
+    const bestScene = chooseBestSceneForStorage(params.scene, params.candidates, params.summary);
+    const bestScore = scoreSceneForStorage(bestScene, params.summary);
+    if (bestScore.hardDistance === 0) {
+      return bestScene;
+    }
+
+    const hardRange = sceneHardRangeForSummary(params.summary);
+    const candidatePool = [bestScene, ...params.candidates];
+    const currentText = joinSceneBlocks(bestScene.blocks);
+    const currentSentences = splitSceneSentences(currentText);
+    const closingSentence =
+      bestScene.spread === 12 ? ensureSentencePunctuation(currentSentences.at(-1) ?? "") : "";
+    const baseSentences =
+      bestScene.spread === 12 && closingSentence
+        ? currentSentences.slice(0, -1).map((sentence) => ensureSentencePunctuation(sentence))
+        : currentSentences.map((sentence) => ensureSentencePunctuation(sentence));
+    const seen = new Set(baseSentences.map((sentence) => normalizeSentenceKey(sentence)));
+    if (closingSentence) seen.add(normalizeSentenceKey(closingSentence));
+    const extraSentences: string[] = [];
+    for (const candidate of candidatePool) {
+      for (const sentence of splitSceneSentences(joinSceneBlocks(candidate.blocks))) {
+        const normalized = ensureSentencePunctuation(sentence);
+        const key = normalizeSentenceKey(normalized);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        extraSentences.push(normalized);
+      }
+    }
+    const summarySentence = ensureSentencePunctuation(params.summary.short_summary);
+    const summaryKey = normalizeSentenceKey(summarySentence);
+    if (summaryKey && !seen.has(summaryKey) && countWords(summarySentence) >= 5) {
+      extraSentences.push(summarySentence);
+      seen.add(summaryKey);
+    }
+
+    const assembled =
+      countWords([...baseSentences, ...(closingSentence ? [closingSentence] : [])].join(" ")) > hardRange.max
+        ? (() => {
+            const trimmed = [...baseSentences];
+            while (
+              trimmed.length > 3 &&
+              countWords([...trimmed, ...(closingSentence ? [closingSentence] : [])].join(" ")) > hardRange.max
+            ) {
+              trimmed.pop();
+            }
+            return trimmed;
+          })()
+        : [...baseSentences];
+
+    for (const sentence of extraSentences) {
+      const nextSentences = [...assembled, sentence, ...(closingSentence ? [closingSentence] : [])];
+      const nextWords = countWords(nextSentences.join(" "));
+      if (nextWords > hardRange.max) continue;
+      assembled.push(sentence);
+      if (nextWords >= hardRange.min) {
+        break;
+      }
+    }
+
+    const finalSentences = [...assembled, ...(closingSentence ? [closingSentence] : [])].filter(Boolean);
+    const stabilizedText = normalizeWhitespace(finalSentences.join(" "));
+    if (!stabilizedText) {
+      return bestScene;
+    }
+    const stabilizedBlocks = salvageSceneBlocksForSchema(
+      splitTextIntoSceneBlocks(stabilizedText, bestScene.spread),
+      bestScene.spread
+    )
+      .map((block) => normalizeWhitespace(block))
+      .filter(Boolean);
+    if (stabilizedBlocks.length < 3 || stabilizedBlocks.length > 6) {
+      return bestScene;
+    }
+    const stabilizedScene = storySceneSchema.parse({
+      ...bestScene,
+      blocks: stabilizedBlocks
+    });
+    const stabilizedScore = scoreSceneForStorage(stabilizedScene, params.summary);
+    if (stabilizedScore.hardDistance > bestScore.hardDistance) {
+      return bestScene;
+    }
+    if (stabilizedScore.hardDistance === bestScore.hardDistance && stabilizedScore.targetDistance >= bestScore.targetDistance) {
+      return bestScene;
+    }
+    return stabilizedScene;
+  };
+
+  const stabilizeStoryForStorage = (
+    plan: PlanOutput,
+    currentScenesBySpread: Map<number, StorySceneRecord>,
+    sceneCandidatesBySpread: Map<number, StorySceneRecord[]>,
+    currentImageDirectivesBySpread: Map<number, CanonicalImageDirective>,
+    targetSpreads?: Iterable<number>
+  ) => {
+    const targetSet = targetSpreads ? new Set<number>(targetSpreads) : null;
+    const changedSpreads = new Set<number>();
+    for (const summary of plan.scene_summaries) {
+      if (targetSet && !targetSet.has(summary.spread)) continue;
+      const currentScene = currentScenesBySpread.get(summary.spread);
+      if (!currentScene) continue;
+      const stabilizedScene = buildStorageStableScene({
+        scene: currentScene,
+        candidates: sceneCandidatesBySpread.get(summary.spread) ?? [],
+        summary
+      });
+      if (joinSceneBlocks(stabilizedScene.blocks) === joinSceneBlocks(currentScene.blocks)) {
+        continue;
+      }
+      currentScenesBySpread.set(summary.spread, stabilizedScene);
+      changedSpreads.add(summary.spread);
+      const existingDirective = currentImageDirectivesBySpread.get(summary.spread);
+      currentImageDirectivesBySpread.set(
+        summary.spread,
+        buildCanonicalImageDirective({
+          spread: summary.spread,
+          beatTag: summary.beat_tag,
+          shortSummary: summary.short_summary,
+          mustInclude: summary.must_include,
+          sceneText: joinSceneBlocks(stabilizedScene.blocks),
+          context: directiveContext,
+          existing: preserveVisualDirectiveLocks(existingDirective)
+        })
+      );
+    }
+    return changedSpreads;
+  };
+
   let visualCoherenceLogged = false;
 
   const buildFinalStory = (
@@ -3156,6 +3395,7 @@ export async function generateStory(params: {
 
     const scenesBySpread = new Map<number, z.infer<typeof storySceneSchema>>();
     const imageDirectivesBySpread = new Map<number, CanonicalImageDirective>();
+    const sceneCandidatesBySpread = new Map<number, StorySceneRecord[]>();
     const writeStages: Array<{
       stage: "write_1_4" | "write_5_8" | "write_9_12";
       spreads: number[];
@@ -3173,6 +3413,7 @@ export async function generateStory(params: {
       );
       finalPromptMeta = response.promptMeta;
       const normalizedScenes = normalizeSegmentScenes(writeStage.stage, response.parsed, writeStage.spreads, plan);
+      registerSceneCandidates(sceneCandidatesBySpread, normalizedScenes);
       const normalizedDirectives = normalizeSegmentDirectives(response.parsed, writeStage.spreads, plan);
       for (const scene of normalizedScenes) scenesBySpread.set(scene.spread, scene);
       for (const directive of normalizedDirectives) imageDirectivesBySpread.set(directive.spread, directive);
@@ -3197,6 +3438,7 @@ export async function generateStory(params: {
         );
         finalPromptMeta = response.promptMeta;
         const repairedScenes = normalizeSegmentScenes("density_repair", response.parsed, targetSpreads, plan);
+        registerSceneCandidates(sceneCandidatesBySpread, repairedScenes);
         const repairedDirectives = normalizeSegmentDirectives(response.parsed, targetSpreads, plan, {
           existingDirectivesBySpread: imageDirectivesBySpread,
           preserveVisualLocksOnly: true
@@ -3232,6 +3474,7 @@ export async function generateStory(params: {
       );
       finalPromptMeta = response.promptMeta;
       const repairedScenes = normalizeSegmentScenes("boundary_repair", response.parsed, targetSpreads, plan);
+      registerSceneCandidates(sceneCandidatesBySpread, repairedScenes);
       const repairedDirectives = normalizeSegmentDirectives(response.parsed, targetSpreads, plan, {
         existingDirectivesBySpread: imageDirectivesBySpread,
         preserveVisualLocksOnly: true
@@ -3268,6 +3511,26 @@ export async function generateStory(params: {
       emitStageLog("BOUNDARY_REPAIR_OK", { spreads: targetSpreads });
     }
 
+    const stabilizedSpreads = stabilizeStoryForStorage(
+      plan,
+      scenesBySpread,
+      sceneCandidatesBySpread,
+      imageDirectivesBySpread
+    );
+    if (stabilizedSpreads.size > 0) {
+      finalStory = buildFinalStory(plan, scenesBySpread, imageDirectivesBySpread);
+      validation = validateStoryEngineV2(
+        normalizeRepeatedPassionLabels(
+          normalizeRepeatedFearLabel(finalStory, params.generationInput),
+          params.generationInput
+        ),
+        params.generationInput
+      );
+      emitStageLog("LOCAL_STORAGE_STABILIZE_OK", {
+        spreads: Array.from(stabilizedSpreads).sort((a, b) => a - b)
+      });
+    }
+
     if (!validation.ok) {
       throw attachStoryCandidateToError(
         new Error(`STORY_ENGINE_V2_INVALID: ${formatStoryEngineV2Invalid(validation)}`),
@@ -3283,15 +3546,42 @@ export async function generateStory(params: {
     }
 
     const finalStorageParse = finalStorageSchema.safeParse(finalStory);
-    if (!finalStorageParse.success) {
-      const message = finalStorageParse.error.issues.map((issue) => String(issue.message ?? "")).join("; ");
+    let finalStorageResult = finalStorageParse;
+    if (!finalStorageResult.success) {
+      const targetedSpreads = collectStorageWordWindowSpreadsFromIssues(finalStorageResult.error.issues);
+      if (targetedSpreads.length > 0) {
+        const targetedStabilizedSpreads = stabilizeStoryForStorage(
+          plan,
+          scenesBySpread,
+          sceneCandidatesBySpread,
+          imageDirectivesBySpread,
+          targetedSpreads
+        );
+        if (targetedStabilizedSpreads.size > 0) {
+          finalStory = buildFinalStory(plan, scenesBySpread, imageDirectivesBySpread);
+          validation = validateStoryEngineV2(
+            normalizeRepeatedPassionLabels(
+              normalizeRepeatedFearLabel(finalStory, params.generationInput),
+              params.generationInput
+            ),
+            params.generationInput
+          );
+          emitStageLog("LOCAL_STORAGE_RETRY_OK", {
+            spreads: Array.from(targetedStabilizedSpreads).sort((a, b) => a - b)
+          });
+          finalStorageResult = finalStorageSchema.safeParse(finalStory);
+        }
+      }
+    }
+    if (!finalStorageResult.success) {
+      const message = finalStorageResult.error.issues.map((issue) => String(issue.message ?? "")).join("; ");
       const storageError = new Error(message || "FINAL_STORY_STORAGE_INVALID");
       (storageError as any).code = "FINAL_STORY_STORAGE_INVALID";
       throw attachStoryCandidateToError(
         storageError,
         finalStory,
         {
-          errors: finalStorageParse.error.issues.map((issue) => String(issue.message ?? "")),
+          errors: finalStorageResult.error.issues.map((issue) => String(issue.message ?? "")),
           underMinPages: [],
           overMaxPages: [],
           depthIssues: []

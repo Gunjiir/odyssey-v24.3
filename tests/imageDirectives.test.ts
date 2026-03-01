@@ -106,6 +106,47 @@ describe("imageDirectives", () => {
     expect(resolved.directive.avoid).toContain("church");
   });
 
+  it("accepts null partial continuity fields and falls back to canonical defaults", () => {
+    const story = {
+      hero: { name: "Lina", aura_color: "blue", magic_symbol: "spiral_star" },
+      universe_category: "FOREST",
+      narrative_archetype: "tiny_explorer",
+      final_badge: "brave_heart",
+      scene_summaries: [
+        {
+          spread: 1,
+          beat_tag: "intro",
+          short_summary: "Lina enters the path",
+          must_include: ["HERO"]
+        }
+      ],
+      image_directives: [
+        {
+          spread: 1,
+          subject: "Lina",
+          setting: "forest edge",
+          visible_action: "holds the lantern",
+          visible_emotion: "steady shoulders",
+          required_props: ["Lina"],
+          continuity: {
+            hero_markers: null,
+            recurring_object: null
+          },
+          composition: "medium framing",
+          lighting: "soft cool light",
+          palette_words: ["moss", "teal", "blue"],
+          avoid: ["castle", "church", "spaceship", "skyscraper", "office tower"]
+        }
+      ]
+    };
+
+    const resolved = getSpreadDirective({ story, spreadIndex: 1 });
+
+    expect(resolved.source).toBe("directive");
+    expect(resolved.directive.continuity.hero_markers).toContain("blue aura");
+    expect(resolved.directive.continuity.recurring_object).toBeTruthy();
+  });
+
   it("validates exactly 12 unique spreads", () => {
     const directives = Array.from({ length: 12 }, (_, index) => ({
       spread: index + 1,

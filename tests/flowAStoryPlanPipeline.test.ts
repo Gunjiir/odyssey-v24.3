@@ -187,6 +187,100 @@ function makeShortSegmentJson(startSpread: number, endSpread: number, targetSpre
   return JSON.stringify({ scenes });
 }
 
+function makeShortSegmentJsonForTargets(startSpread: number, endSpread: number, targetSpreads: number[]) {
+  const targetSet = new Set(targetSpreads);
+  const scenes = [];
+  for (let spread = startSpread; spread <= endSpread; spread += 1) {
+    scenes.push({
+      spread,
+      beat_tag:
+        spread === 1
+          ? "intro"
+          : spread <= 4
+          ? "explore"
+          : spread <= 7
+          ? "challenge"
+          : spread <= 9
+          ? "bond"
+          : spread <= 11
+          ? "climax"
+          : "resolution",
+      blocks:
+        targetSet.has(spread)
+          ? [
+              `Alessandro ralentit au spread ${spread} et observe le passage devant lui. Lumi reste pres de lui pendant qu'il ecoute le lieu sans se brusquer.`,
+              `Un detail concret apparait au bord du chemin, et Alessandro garde son souffle calme pour mieux comprendre quoi faire ensuite.`,
+              `Le geste reste simple, prudent et lisible. Rien ne bouge trop vite, mais il continue quand meme.`,
+              `La scene tient encore debout, meme si elle reste tres courte pour la suite.`
+            ]
+          : spread === 12
+          ? [
+              blockText(spread, 1),
+              blockText(spread, 2),
+              blockText(spread, 3),
+              "Une autre aube attend encore."
+            ]
+          : [blockText(spread, 1), blockText(spread, 2), blockText(spread, 3), blockText(spread, 4)],
+      secondary_echo: null
+    });
+  }
+  return JSON.stringify({ scenes });
+}
+
+function makeLongSegmentJsonForTargets(startSpread: number, endSpread: number, targetSpreads: number[]) {
+  const targetSet = new Set(targetSpreads);
+  const longSentence =
+    "Alessandro observe longuement le passage, detaille chaque planche, compte les noeuds, repere les cordes, ecoute le vent, rassure Lumi, ajuste son souffle et garde un geste prudent pour comprendre exactement comment avancer sans se precipiter.";
+  const scenes = [];
+  for (let spread = startSpread; spread <= endSpread; spread += 1) {
+    scenes.push({
+      spread,
+      beat_tag:
+        spread === 1
+          ? "intro"
+          : spread <= 4
+          ? "explore"
+          : spread <= 7
+          ? "challenge"
+          : spread <= 9
+          ? "bond"
+          : spread <= 11
+          ? "climax"
+          : "resolution",
+      blocks:
+        targetSet.has(spread)
+          ? [longSentence, longSentence, longSentence, longSentence]
+          : spread === 12
+          ? [
+              blockText(spread, 1),
+              blockText(spread, 2),
+              blockText(spread, 3),
+              "Une autre aube attend encore."
+            ]
+          : [blockText(spread, 1), blockText(spread, 2), blockText(spread, 3), blockText(spread, 4)],
+      secondary_echo: null
+    });
+  }
+  return JSON.stringify({ scenes });
+}
+
+function makePlanJsonWithDetailedSpreads(spreads: number[]) {
+  const targetSet = new Set(spreads);
+  const plan = JSON.parse(makePlanJson());
+  return JSON.stringify({
+    ...plan,
+    scene_summaries: plan.scene_summaries.map((summary: any) =>
+      targetSet.has(summary.spread)
+        ? {
+            ...summary,
+            short_summary:
+              "Alessandro observe le pont de corde, ecoute le passeur du rivage, garde Lumi tout pres de lui et repere trois planches sures avant d'avancer."
+          }
+        : summary
+    )
+  });
+}
+
 function makeBoundaryRepairJson() {
   return JSON.stringify({
     scenes: [
@@ -331,6 +425,50 @@ function makeBoundaryRepairJsonForEnding() {
         blocks: [blockText(12, 1), blockText(12, 2), blockText(12, 3), "Une autre aube attend encore."],
         secondary_echo: null
       }
+    ]
+  });
+}
+
+function makeBoundaryRepairJsonWithLooseMustInclude() {
+  return JSON.stringify({
+    scenes: [
+      {
+        spread: 5,
+        beat_tag: "challenge",
+        blocks: [blockText(5, 1), blockText(5, 2), blockText(5, 3), blockText(5, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 7,
+        beat_tag: "challenge",
+        blocks: [blockText(7, 1), blockText(7, 2), blockText(7, 3), blockText(7, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 9,
+        beat_tag: "bond",
+        blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 11,
+        beat_tag: "climax",
+        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 12,
+        beat_tag: "resolution",
+        blocks: [blockText(12, 1), blockText(12, 2), blockText(12, 3), "Une autre aube attend encore."],
+        secondary_echo: null
+      }
+    ],
+    scene_summaries: [
+      { spread: 5, beat_tag: "challenge", short_summary: "Spread 5", must_include: ["HERO"] },
+      { spread: 7, beat_tag: "challenge", short_summary: "Spread 7", must_include: ["HERO"] },
+      { spread: 9, beat_tag: "bond", short_summary: "Spread 9", must_include: ["HERO", "INCLUSIVE_COMPAN"] },
+      { spread: 11, beat_tag: "climax", short_summary: "Spread 11", must_include: ["HERO"] },
+      { spread: 12, beat_tag: "resolution", short_summary: "Spread 12", must_include: ["FINAL_BADGE"] }
     ]
   });
 }
@@ -660,5 +798,43 @@ describe("flowA story plan pipeline", () => {
     expect(joinSceneBlocks(spreadSeven!.blocks)).not.toContain("Alessandro ralentit.");
     expect(joinSceneBlocks(spreadTwelve!.blocks)).toContain("Au spread 12-1");
     expect(joinSceneBlocks(spreadTwelve!.blocks)).not.toContain("Le calme revient.");
+  });
+
+  it("normalizes truncated must_include tokens inside repair scene summaries", async () => {
+    const llm = buildSequentialLlm([
+      makePlanJson(),
+      makeSegmentJson(1, 4),
+      makeSegmentJson(5, 8),
+      makeSegmentJson(9, 12),
+      makeBoundaryRepairJsonWithLooseMustInclude()
+    ]);
+
+    const story = await generateStory({
+      generationInput: buildInput(),
+      llm
+    });
+
+    expect(story.scenes).toHaveLength(12);
+    expect(story.scene_summaries.find((summary) => summary.spread === 9)?.must_include).toContain("HERO");
+  });
+
+  it("stabilizes late under-dense spreads locally before final storage hard-fail", async () => {
+    const llm = buildSequentialLlm([
+      makePlanJsonWithDetailedSpreads([9, 10]),
+      makeSegmentJson(1, 4),
+      makeSegmentJson(5, 8),
+      makeShortSegmentJsonForTargets(9, 12, [9, 10]),
+      makeShortSegmentJsonForTargets(9, 10, [9, 10]),
+      makeBoundaryRepairJson()
+    ]);
+
+    const story = await generateStory({
+      generationInput: buildInput(),
+      llm
+    });
+
+    const spreadTen = story.scenes.find((scene) => scene.spread === 10);
+
+    expect(joinSceneBlocks(spreadTen!.blocks)).toContain("trois planches sures");
   });
 });
