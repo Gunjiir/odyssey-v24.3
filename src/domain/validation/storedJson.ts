@@ -199,10 +199,17 @@ export function assertStoryOutputForInput(
   data: unknown,
   input: GenerationInputV1
 ): StoryOutput {
+  const isV3Candidate =
+    !!data &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    (data as Record<string, unknown>).type === "STORY_JSON_V3";
   const schema = createStoryOutputSchema({
     totalSpreads: 12,
-    physicalPages: input.book.totalPages,
-    climaxSpreadsCount: Math.max(1, Math.min(2, Math.round(input.book.climaxPagesCount / 2)))
+    physicalPages: isV3Candidate ? 24 : input.book.totalPages,
+    climaxSpreadsCount: isV3Candidate
+      ? Math.max(1, Math.min(2, Math.round(input.book.climaxPagesCount)))
+      : Math.max(1, Math.min(2, Math.round(input.book.climaxPagesCount / 2)))
   });
 
   try {
