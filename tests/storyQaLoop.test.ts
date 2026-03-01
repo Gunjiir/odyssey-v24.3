@@ -3,7 +3,7 @@ import { sampleGenerationInput } from "./fixtures/generationInput.fixture.js";
 import type { GenerationInputV1 } from "../src/domain/generation/generationInput.js";
 import type { StoryOutput } from "../src/domain/generation/storyOutput.schema.js";
 import { enforceStoryEngineV2, countWords } from "../src/domain/generation/storyEngineV2.js";
-import { runNarrativeQaLoop } from "../src/domain/story/qa/loop.js";
+import { isBlockingQaIssue, runNarrativeQaLoop } from "../src/domain/story/qa/loop.js";
 import { ageProfile } from "../src/domain/story/ageProfile.js";
 import { generateCentralSymbol } from "../src/domain/story/centralSymbol.js";
 
@@ -80,6 +80,14 @@ function buildValidStoryForAge(age: number): { input: GenerationInputV1; story: 
 }
 
 describe("narrative QA loop", () => {
+  it("treats literary heuristics as non-blocking while keeping hard safety blockers", () => {
+    expect(isBlockingQaIssue({ code: "UNIVERSE_COHESION_WEAK" as const })).toBe(false);
+    expect(isBlockingQaIssue({ code: "ENDING_SUBTLE_OPENING_MISSING" as const })).toBe(false);
+    expect(isBlockingQaIssue({ code: "ARCHETYPE_BEHAVIOR_GENERIC" as const })).toBe(false);
+    expect(isBlockingQaIssue({ code: "WORD_UNDER_MIN" as const })).toBe(true);
+    expect(isBlockingQaIssue({ code: "META_TEXT_LEAK" as const })).toBe(true);
+  });
+
   it("is bounded (max one refine and one polish)", async () => {
     const { input, story } = buildValidStoryForAge(9);
     const injected: StoryOutput = {

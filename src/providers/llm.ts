@@ -13,6 +13,8 @@ export interface LLMProvider {
     model?: string;
     temperature?: number;
     maxOutputTokens?: number;
+    timeoutMs?: number;
+    retryAttempts?: number;
   }): Promise<string>;
 }
 
@@ -39,6 +41,8 @@ class MockLLMProvider implements LLMProvider {
     model?: string;
     temperature?: number;
     maxOutputTokens?: number;
+    timeoutMs?: number;
+    retryAttempts?: number;
   }): Promise<string> {
     const input = this.extractInput(params.user);
     const extractedSummaries = this.extractPageSummaries(params.user);
@@ -255,6 +259,8 @@ class OpenAILLMProvider implements LLMProvider {
     model?: string;
     temperature?: number;
     maxOutputTokens?: number;
+    timeoutMs?: number;
+    retryAttempts?: number;
   }): Promise<string> {
     const body = {
       model: params.model ?? this.model,
@@ -267,15 +273,28 @@ class OpenAILLMProvider implements LLMProvider {
         { role: "user", content: params.user }
       ]
     };
-    return this.requestWithRetry(`${this.baseUrl}/v1/chat/completions`, body);
+    return this.requestWithRetry(
+      `${this.baseUrl}/v1/chat/completions`,
+      body,
+      params.timeoutMs,
+      params.retryAttempts
+    );
   }
 
-  private async requestWithRetry(url: string, body: unknown): Promise<string> {
-    const maxAttempts = 3;
+  private async requestWithRetry(
+    url: string,
+    body: unknown,
+    timeoutMs?: number,
+    retryAttempts?: number
+  ): Promise<string> {
+    const maxAttempts =
+      Number.isFinite(retryAttempts) && Number(retryAttempts) > 0
+        ? Math.max(1, Math.trunc(Number(retryAttempts)))
+        : 3;
     let lastError: unknown;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
-        return await this.requestOnce(url, body);
+        return await this.requestOnce(url, body, timeoutMs);
       } catch (err: any) {
         lastError = err;
         const status = err?.status;
@@ -309,7 +328,7 @@ class OpenAILLMProvider implements LLMProvider {
     throw lastError ?? new Error("LLM request failed");
   }
 
-  private async requestOnce(url: string, body: unknown): Promise<string> {
+  private async requestOnce(url: string, body: unknown, timeoutMs?: number): Promise<string> {
     return withProviderGovernor({
       provider: "llm:openai",
       attempts: 1,
@@ -322,7 +341,11 @@ class OpenAILLMProvider implements LLMProvider {
           },
           async () => {
             const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+            const requestTimeoutMs =
+              Number.isFinite(timeoutMs) && Number(timeoutMs) > 0
+                ? Math.trunc(Number(timeoutMs))
+                : this.timeoutMs;
+            const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
             try {
               try {
                 const res = await fetch(url, {

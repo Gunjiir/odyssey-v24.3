@@ -16,12 +16,7 @@ const tokenEnum = [
   "PARENT_PHRASE_REFUGE_MOMENT"
 ] as const;
 
-export function createStoryOutputJsonSchema(options?: { requireChallenges?: boolean }) {
-  const requireChallenges = options?.requireChallenges ?? false;
-  const pageRequired = ["page", "text", "secondary_echo", "beat_tag"];
-  if (requireChallenges) {
-    pageRequired.push("sceneIntent", "secondaryCharacters", "externalChallenge", "internalChallenge");
-  }
+export function createStoryOutputJsonSchema() {
   return {
     type: "object",
     additionalProperties: false,
@@ -33,15 +28,15 @@ export function createStoryOutputJsonSchema(options?: { requireChallenges?: bool
       "narrative_archetype",
       "hero",
       "book",
-      "pages",
-      "climax_pages",
+      "scenes",
+      "climax_spreads",
       "final_badge",
       "closing_mantra",
-      "page_summaries",
+      "scene_summaries",
       "safety"
     ],
     properties: {
-      type: { type: "string", enum: ["STORY_JSON"] },
+      type: { type: "string", enum: ["STORY_JSON_V3"] },
       title: { type: "string" },
       age_mode: { type: "string", enum: ["COCON", "ACTION", "HEROIQUE"] },
       universe_category: { type: "string" },
@@ -62,45 +57,46 @@ export function createStoryOutputJsonSchema(options?: { requireChallenges?: bool
       book: {
         type: "object",
         additionalProperties: false,
-        required: ["total_pages", "climax_pages_count", "pegi_level"],
+        required: ["total_spreads", "physical_pages", "pegi_level"],
         properties: {
-          total_pages: { type: "integer", minimum: 1 },
-          climax_pages_count: { type: "integer", minimum: 1 },
+          total_spreads: { type: "integer", minimum: 1 },
+          physical_pages: { type: "integer", minimum: 1 },
           pegi_level: { type: "integer", enum: [3, 7] }
         }
       },
-      pages: {
+      scenes: {
         type: "array",
         items: {
           type: "object",
           additionalProperties: false,
-          required: pageRequired,
+          required: ["spread", "beat_tag", "blocks", "secondary_echo"],
           properties: {
-            page: { type: "integer", minimum: 1 },
-            text: { type: "string" },
-            secondary_echo: { anyOf: [{ type: "string" }, { type: "null" }] },
+            spread: { type: "integer", minimum: 1 },
             beat_tag: { type: "string", enum: [...beatTagEnum] },
-            sceneIntent: { type: "string" },
-            secondaryCharacters: { type: "array", items: { type: "string" } },
-            externalChallenge: { type: "string" },
-            internalChallenge: { type: "string" }
+            blocks: {
+              type: "array",
+              minItems: 3,
+              maxItems: 6,
+              items: { type: "string" }
+            },
+            secondary_echo: { anyOf: [{ type: "string" }, { type: "null" }] }
           }
         }
       },
-      climax_pages: {
+      climax_spreads: {
         type: "array",
         items: { type: "integer", minimum: 1 }
       },
       final_badge: { type: "string" },
       closing_mantra: { type: "string" },
-      page_summaries: {
+      scene_summaries: {
         type: "array",
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["page", "beat_tag", "short_summary", "must_include"],
+          required: ["spread", "beat_tag", "short_summary", "must_include"],
           properties: {
-            page: { type: "integer", minimum: 1 },
+            spread: { type: "integer", minimum: 1 },
             beat_tag: { type: "string", enum: [...beatTagEnum] },
             short_summary: { type: "string" },
             must_include: {
@@ -125,4 +121,4 @@ export function createStoryOutputJsonSchema(options?: { requireChallenges?: bool
   } as const;
 }
 
-export const STORY_OUTPUT_JSON_SCHEMA = createStoryOutputJsonSchema({ requireChallenges: false });
+export const STORY_OUTPUT_JSON_SCHEMA = createStoryOutputJsonSchema();

@@ -54,6 +54,10 @@ import { sanitizeImageResultsForPdf } from "../../pdf/imageFramingGuard.js";
 import { generateStoryWithFallback } from "../../services/textGenerator.js";
 import { normalizeStoryOutput } from "../../domain/generation/normalizeStoryOutput.js";
 import {
+  detectStoryShape,
+  stripCompatMirrorsFromV3Candidate
+} from "../../domain/generation/storyOutput.schema.js";
+import {
   buildFallbackStoryTitle,
   sanitizeStoryTitle,
   validateStoryTitle
@@ -108,6 +112,10 @@ import { mockImageUrl } from "../../providers/image.mock.js";
 import { mockPdfBuffer } from "../../providers/pdf.mock.js";
 import { incCounter, logError, logStep, observeTimer } from "../../infra/observability.js";
 import { withRetry } from "../../utils/retry.js";
+import {
+  getStoryWarnings,
+  type StoryLlmCallEvent
+} from "../../domain/generation/flowA_story.js";
 import { runImageWithMetrics } from "../imageMetrics.js";
 import { buildContinuityForOrder } from "../../services/seriesContinuity.js";
 import { extractCanon } from "../../services/canonExtraction.js";
@@ -125,6 +133,7 @@ import { formatVariationBlock } from "../../domain/variation/variationPack.js";
 import { computeStoryFingerprint } from "../../domain/variation/fingerprint.js";
 import { selectVariationPackForOrder, storeStoryFingerprint } from "../../services/variationService.js";
 import { runNarrativeQaLoop } from "../../domain/story/qa/loop.js";
+import { validateStoryEngineV2 } from "../../domain/generation/storyEngineV2.js";
 import {
   buildSceneryPrompt,
   buildSpreadSceneryDirectives,
@@ -278,6 +287,47 @@ async function touchProgressHeartbeat(
   }
 ) {
   await safeOpsUpdate("updateProgress", () => updateOpsProgress(orderId, payload));
+}
+
+function createStoryLlmHeartbeatHooks(orderId: string) {
+  const timers = new Map<string, NodeJS.Timeout>();
+  const clearTimer = (requestId: string) => {
+    const timer = timers.get(requestId);
+    if (timer) {
+      clearInterval(timer);
+      timers.delete(requestId);
+    }
+  };
+  return {
+    onLlmCallEvent: async (event: StoryLlmCallEvent) => {
+      if (event.phase === "start") {
+        await touchProgressHeartbeat(orderId, {
+          totalPages: 12,
+          message: `story_openai_inflight:${event.stage}:${event.requestId}`
+        });
+        const timer = setInterval(() => {
+          void touchProgressHeartbeat(orderId, {
+            totalPages: 12,
+            message: `story_openai_inflight:${event.stage}:${event.requestId}`
+          });
+        }, 10_000);
+        timers.set(event.requestId, timer);
+        return;
+      }
+      clearTimer(event.requestId);
+      await touchProgressHeartbeat(orderId, {
+        totalPages: 12,
+        message:
+          event.phase === "success"
+            ? `story_openai_done:${event.stage}:${event.requestId}`
+            : `story_openai_error:${event.stage}:${event.requestId}`
+      });
+    },
+    clearAll() {
+      for (const timer of timers.values()) clearInterval(timer);
+      timers.clear();
+    }
+  };
 }
 
 async function assertWithinTotalTimeout(params: {
@@ -468,6 +518,10 @@ function shouldUseDeterministicQaMode() {
   return env.NODE_ENV === "test" || env.ODYSSEY_SIM_MODE || env.LLM_PROVIDER === "mock";
 }
 
+function shouldRunNarrativeQaRewrites() {
+  return shouldUseDeterministicQaMode() || isTruthyEnvFlag(process.env.LOCAL_PROSE_EXPANSION_ENABLED);
+}
+
 function isTruthyEnvFlag(value: string | undefined): boolean {
   const normalized = String(value ?? "")
     .trim()
@@ -580,8 +634,9 @@ async function claimStepRun(params: {
   step: "TEXT" | "IMAGE" | "PDF_BOOK" | "PDF_WORKBOOK" | "PDF_PACK" | "PRINT" | "WORKBOOK";
   version: string;
   allowSteal: boolean;
+  generationRunId?: string | null;
 }) {
-  const { orderId, step, version, allowSteal } = params;
+  const { orderId, step, version, allowSteal, generationRunId } = params;
   try {
     const created = await prisma.stepRun.create({
       data: { orderId, step, version, status: "RUNNING" }
@@ -616,7 +671,26 @@ async function claimStepRun(params: {
       const staleRunning =
         existing.status === "RUNNING" &&
         existing.updatedAt.getTime() < Date.now() - STALE_STEP_RUN_MS;
-      if (existing.status === "ERROR" || allowSteal || staleRunning) {
+      let replacedByNewRun = false;
+      if (existing.status === "RUNNING" && generationRunId) {
+        const order = await prisma.order.findUnique({
+          where: { id: orderId },
+          select: { metadata: true }
+        });
+        const ops =
+          order?.metadata && typeof order.metadata === "object" && !Array.isArray(order.metadata)
+            ? ((order.metadata as Record<string, unknown>).ops as Record<string, unknown> | undefined)
+            : undefined;
+        const activeGenerationRunId =
+          typeof ops?.generationRunId === "string" ? ops.generationRunId.trim() : null;
+        const activeStartedAt =
+          typeof ops?.startedAt === "string" ? Date.parse(ops.startedAt) : Number.NaN;
+        replacedByNewRun =
+          activeGenerationRunId === generationRunId &&
+          Number.isFinite(activeStartedAt) &&
+          activeStartedAt > existing.updatedAt.getTime();
+      }
+      if (existing.status === "ERROR" || allowSteal || staleRunning || replacedByNewRun) {
         const updated = await prisma.stepRun.update({
           where: { orderId_step_version: { orderId, step, version } },
           data: { status: "RUNNING", startedAt: new Date(), finishedAt: null }
@@ -624,7 +698,14 @@ async function claimStepRun(params: {
         return {
           shouldSkip: false,
           stepRunId: updated.id,
-          reason: existing.status === "ERROR" ? "recover_error" : staleRunning ? "recover_stale" : "steal",
+          reason:
+            existing.status === "ERROR"
+              ? "recover_error"
+              : staleRunning
+                ? "recover_stale"
+                : replacedByNewRun
+                  ? "recover_replaced_run"
+                  : "steal",
           existingStatus: existing.status
         };
       }
@@ -1202,25 +1283,70 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       timeoutMs: OPS_TIMEOUTS.STORY_TIMEOUT_MS,
       orderStartedAtMs: orderStartedAt
     });
-    const storyResult = await withOpsTimeout(
-      generateStoryWithFallback(
-        contractInput,
-        undefined,
-        continuity.continuityBlock,
-        variationSeedUsed,
+    const storyLlmHooks = createStoryLlmHeartbeatHooks(orderId);
+    let storyResult;
+    try {
+      storyResult = await withOpsTimeout(
+        generateStoryWithFallback(
+          contractInput,
+          undefined,
+          continuity.continuityBlock,
+          variationSeedUsed,
+          {
+            variationSeed: variationSeedUsed ?? undefined,
+            variationPack: variationPack ?? undefined,
+            seasonId
+          },
+          {
+            ...storyLlmHooks,
+            traceContext: { orderId, runId: run.id }
+          }
+        ),
+        OPS_TIMEOUTS.STORY_TIMEOUT_MS,
         {
-          variationSeed: variationSeedUsed ?? undefined,
-          variationPack: variationPack ?? undefined,
-          seasonId
+          stepName: "story",
+          orderId,
+          details: { operation: "generate_story" }
         }
-      ),
-      OPS_TIMEOUTS.STORY_TIMEOUT_MS,
-      {
-        stepName: "story",
-        orderId,
-        details: { operation: "generate_story" }
+      );
+    } catch (err: any) {
+      const candidateStory =
+        err?.storyCandidate && typeof err.storyCandidate === "object" ? err.storyCandidate : null;
+      if (candidateStory) {
+        const storyResultLike = {
+          story: candidateStory,
+          status: "TEXT_ERROR_CANDIDATE",
+          variation: {
+            seedUsed: variationSeedUsed ?? "unknown",
+            bumpUsed: variationPack?.bump ?? 0,
+            templateId: variationPack?.template?.id ?? "unknown"
+          },
+          debug: {
+            llm: err?.storyDebug ?? null,
+            fallbackTrigger: {
+              name: typeof err?.name === "string" ? err.name : undefined,
+              code: typeof err?.code === "string" ? err.code : undefined,
+              message: String(err?.message ?? "Unknown error")
+            },
+            validation: err?.storyValidation ?? null
+          }
+        } as any;
+        const errorSnapshot = buildStoryJsonRawSnapshot({
+          storyResult: storyResultLike,
+          phase: "text",
+          orderId,
+          runId: run.id
+        });
+        await persistStoryJsonRawSnapshot({
+          orderId,
+          runId: run.id,
+          snapshot: errorSnapshot
+        });
       }
-    );
+      throw err;
+    } finally {
+      storyLlmHooks.clearAll();
+    }
     const storyJsonRawSnapshot = buildStoryJsonRawSnapshot({
       storyResult,
       phase: "text",
@@ -1256,71 +1382,108 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       details: { operation: "qa_loop" }
     });
     let qaLoop: Awaited<ReturnType<typeof runNarrativeQaLoop>>;
-    try {
-      qaLoop = await withOpsTimeout(
-        withRetry(
-          () =>
-            runNarrativeQaLoop({
-              story,
-              generationInput: contractInput,
-              mode: shouldUseDeterministicQaMode() ? "sim" : "live",
-              llm: createQaLlmProvider(),
-              existingQa:
-                order.metadata && typeof order.metadata === "object"
-                  ? ((order.metadata as Record<string, unknown>).qa as Record<string, unknown> | null) ?? null
-                  : null,
-              force: false
-            }),
-          {
-            attempts: Math.max(1, OPS_TIMEOUTS.LLM_RETRY_MAX + 1),
-            delayMs: 1000,
-            backoff: 2,
-            retryOn: isRetryableWorkerError
-          }
-        ),
-        OPS_TIMEOUTS.STORY_TIMEOUT_MS,
-        {
-          stepName: "story",
-          orderId,
-          details: { operation: "qa_loop" }
-        }
-      );
-    } catch (qaErr) {
-      console.warn(
-        JSON.stringify({
-          event: "story_qa_loop_failed_best_effort",
-          orderId,
-          error: safeError(qaErr, { includeMessage: env.NODE_ENV === "development" })
-        })
-      );
+    if (!shouldRunNarrativeQaRewrites()) {
+      const validatorOnly = validateStoryEngineV2(story, contractInput);
+      const validatorWarnings = getStoryWarnings(story);
       qaLoop = {
         story,
         metrics: {
-          initialIssueCount: 0,
-          finalIssueCount: 0,
+          initialIssueCount: validatorWarnings.length,
+          finalIssueCount: validatorWarnings.length,
           pagesRequested: [],
           pagesEdited: [],
           auditCalls: 0,
           refineCalls: 0,
           polishCalls: 0,
+          rescueCalls: 0,
           skipped: true,
           passCount: 0,
           estimatedTokens: 0,
           estimatedCostEur: 0
         },
-        finalValidation: { ok: true, issues: [] },
+        finalValidation: { ok: validatorOnly.ok, issues: [] },
         qaMetadata: {
           qaComplete: false,
           passCount: 0,
           critiqueCalls: 0,
           refineCalls: 0,
+          rescueCalls: 0,
           refinedPages: [],
-          finalOk: true,
-          remainingIssueCodes: [],
+          finalOk: validatorOnly.ok,
+          remainingIssueCodes: validatorWarnings.map((warning) => warning.code),
           estimatedTokens: 0,
           estimatedCostEur: 0
         }
       };
+    } else {
+      try {
+        qaLoop = await withOpsTimeout(
+          withRetry(
+            () =>
+              runNarrativeQaLoop({
+                story,
+                generationInput: contractInput,
+                mode: shouldUseDeterministicQaMode() ? "sim" : "live",
+                llm: createQaLlmProvider(),
+                existingQa:
+                  order.metadata && typeof order.metadata === "object"
+                    ? ((order.metadata as Record<string, unknown>).qa as Record<string, unknown> | null) ?? null
+                    : null,
+                force: false
+              }),
+            {
+              attempts: Math.max(1, OPS_TIMEOUTS.LLM_RETRY_MAX + 1),
+              delayMs: 1000,
+              backoff: 2,
+              retryOn: isRetryableWorkerError
+            }
+          ),
+          OPS_TIMEOUTS.STORY_TIMEOUT_MS,
+          {
+            stepName: "story",
+            orderId,
+            details: { operation: "qa_loop" }
+          }
+        );
+      } catch (qaErr) {
+        console.warn(
+          JSON.stringify({
+            event: "story_qa_loop_failed_best_effort",
+            orderId,
+            error: safeError(qaErr, { includeMessage: env.NODE_ENV === "development" })
+          })
+        );
+        qaLoop = {
+          story,
+          metrics: {
+            initialIssueCount: 0,
+            finalIssueCount: 0,
+            pagesRequested: [],
+            pagesEdited: [],
+            auditCalls: 0,
+            refineCalls: 0,
+            polishCalls: 0,
+            rescueCalls: 0,
+            skipped: true,
+            passCount: 0,
+            estimatedTokens: 0,
+            estimatedCostEur: 0
+          },
+          finalValidation: { ok: true, issues: [] },
+          qaMetadata: {
+            qaComplete: false,
+            passCount: 0,
+            critiqueCalls: 0,
+            refineCalls: 0,
+            rescueCalls: 0,
+            refinedPages: [],
+            finalOk: true,
+            remainingIssueCodes: [],
+            estimatedTokens: 0,
+            estimatedCostEur: 0
+          }
+        };
+      }
     }
     story = normalizeStoryOutput(assertStoryOutputForInput(qaLoop.story, contractInput));
     logPipelineTrace(orderId, "TEXT_REFINE_DONE", {
@@ -1329,10 +1492,12 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
     if (!qaLoop.metrics.skipped) {
       logStage("book_story_qa_loop", {
         orderId,
+        runId: run.id,
         stage,
         auditCalls: qaLoop.metrics.auditCalls,
         refineCalls: qaLoop.metrics.refineCalls,
         polishCalls: qaLoop.metrics.polishCalls,
+        rescueCalls: qaLoop.metrics.rescueCalls ?? 0,
         pagesRequested: qaLoop.metrics.pagesRequested,
         pagesEdited: qaLoop.metrics.pagesEdited,
         issueCountBefore: qaLoop.metrics.initialIssueCount,
@@ -1347,13 +1512,30 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         JSON.stringify({
           event: "story_qa_loop_best_effort",
           orderId,
+          runId: run.id,
           issues: qaLoop.finalValidation.issues
             .slice(0, 8)
             .map((issue) => `${issue.code}@${issue.page}`)
         })
       );
     }
-    assertQaFinalOkOrThrow({ orderId, phase: "story", qaLoop });
+    await prisma.order.update({
+      where: { id: orderId },
+      data: {
+        metadata: {
+          ...(order.metadata && typeof order.metadata === "object"
+            ? ({ ...(order.metadata as Record<string, unknown>) } as Record<string, unknown>)
+            : {}),
+          qa: {
+            ...(qaLoop.qaMetadata as Record<string, unknown>),
+            runId: run.id
+          }
+        } as Prisma.InputJsonValue
+      }
+    });
+    if (shouldRunNarrativeQaRewrites()) {
+      assertQaFinalOkOrThrow({ orderId, phase: "story", qaLoop });
+    }
     const bumpUsed = storyResult.variation.bumpUsed ?? 0;
     const finalVariationPack =
       bumpUsed > 0
@@ -1389,6 +1571,7 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       ...story,
       title: coverMeta.storyTitle
     } as any);
+    const storyWarnings = getStoryWarnings(storyFinal);
     const storyStructuralViolations = findPdfStructuralViolations(normalizeStoryPages(storyFinal as any));
     if (storyStructuralViolations.length > 0) {
       const first = storyStructuralViolations[0];
@@ -1428,8 +1611,14 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       order.metadata && typeof order.metadata === "object"
         ? ({ ...(order.metadata as Record<string, unknown>) } as Record<string, unknown>)
         : {};
+    const coverMetadataBeforeBackCover =
+      metadataBeforeBackCover.cover && typeof metadataBeforeBackCover.cover === "object"
+        ? ({ ...(metadataBeforeBackCover.cover as Record<string, unknown>) } as Record<string, unknown>)
+        : {};
     const existingBackCoverSummary =
-      typeof metadataBeforeBackCover.backCoverSummary === "string"
+      typeof coverMetadataBeforeBackCover.synopsis === "string"
+        ? coverMetadataBeforeBackCover.synopsis.trim()
+        : typeof metadataBeforeBackCover.backCoverSummary === "string"
         ? metadataBeforeBackCover.backCoverSummary.trim()
         : "";
     const skipBackCoverSummary = shouldSkipBackCover(
@@ -1547,7 +1736,15 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         status: "QUEUED",
         metadata: {
           ...metadataAfterBackCover,
+          finalStoryJson: storyFinal,
+          storyWarnings: storyWarnings as Prisma.InputJsonValue,
           storyJsonRaw: storyJsonRawSnapshot,
+          cover: {
+            ...(metadataAfterBackCover.cover && typeof metadataAfterBackCover.cover === "object"
+              ? (metadataAfterBackCover.cover as Record<string, unknown>)
+              : {}),
+            synopsis: backCoverSummary
+          },
           ops: {
             ...(typeof (metadataAfterBackCover as any).ops === "object"
               ? ((metadataAfterBackCover as any).ops as Record<string, unknown>)
@@ -3179,6 +3376,7 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
                 ) ||
                 buildFallbackStoryTitle(contractInput),
               storyPages: storyPagesForPdf,
+              storyScenes: storySource.storyScenes,
               childAge: contractInput.child.age,
               imageResults: imagePrecheck.normalizedResults,
               qrUrl: order.qrUrl ?? null,
@@ -3309,6 +3507,10 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         metadataForCover.coverMeta && typeof metadataForCover.coverMeta === "object"
           ? (metadataForCover.coverMeta as Record<string, any>)
           : {};
+      const coverData =
+        metadataForCover.cover && typeof metadataForCover.cover === "object"
+          ? (metadataForCover.cover as Record<string, any>)
+          : {};
       const coverStoryTitle =
         sanitizeStoryTitle(
           typeof (storySource.story as any)?.title === "string"
@@ -3322,7 +3524,9 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
           ? coverMeta.workbookTitle.trim()
           : "Cahier d'activites";
       const coverBackBlurb =
-        typeof coverMeta.bookBackBlurb === "string" && coverMeta.bookBackBlurb.trim()
+        typeof coverData.synopsis === "string" && coverData.synopsis.trim()
+          ? coverData.synopsis.trim()
+          : typeof coverMeta.bookBackBlurb === "string" && coverMeta.bookBackBlurb.trim()
           ? coverMeta.bookBackBlurb.trim()
           : typeof metadataForCover.backCoverSummary === "string"
           ? metadataForCover.backCoverSummary
@@ -3364,7 +3568,9 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
                 typeof coverMeta.workbookBackBlurb === "string"
                   ? coverMeta.workbookBackBlurb
                   : undefined,
-              universeId: contractInput.narrative.universeCategory
+              universeId: contractInput.narrative.universeCategory,
+              fearLabel: contractInput.fear.toSolve,
+              archetype: contractInput.narrative.archetype
             }),
           {
             attempts: Math.max(1, OPS_TIMEOUTS.LLM_RETRY_MAX + 1),
@@ -4141,12 +4347,20 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
         orderId,
         fallbackVolumeNumber: input.volumeNumber ?? 1
       });
+      const storyLlmHooks = createStoryLlmHeartbeatHooks(orderId);
       const storyResult = await generateStoryWithFallback(
         input,
         undefined,
         continuity.continuityBlock,
-        orderId
-      );
+        orderId,
+        undefined,
+        {
+          ...storyLlmHooks,
+          traceContext: { orderId }
+        }
+      ).finally(() => {
+        storyLlmHooks.clearAll();
+      });
       const storyJsonRawSnapshot = buildStoryJsonRawSnapshot({
         storyResult,
         phase: "story_regen",
@@ -4184,17 +4398,48 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
         affectedPages = newStory.pages.map((p) => p.page);
       }
 
-      const qaLoop = await runNarrativeQaLoop({
-        story: updatedStory,
-        generationInput: input,
-        mode: shouldUseDeterministicQaMode() ? "sim" : "live",
-        llm: createQaLlmProvider(),
-        existingQa:
-          order.metadata && typeof order.metadata === "object"
-            ? ((order.metadata as Record<string, unknown>).qa as Record<string, unknown> | null) ?? null
-            : null,
-        force: true
-      });
+      const qaLoop = shouldRunNarrativeQaRewrites()
+        ? await runNarrativeQaLoop({
+            story: updatedStory,
+            generationInput: input,
+            mode: shouldUseDeterministicQaMode() ? "sim" : "live",
+            llm: createQaLlmProvider(),
+            existingQa:
+              order.metadata && typeof order.metadata === "object"
+                ? ((order.metadata as Record<string, unknown>).qa as Record<string, unknown> | null) ?? null
+                : null,
+            force: true
+          })
+        : {
+            story: updatedStory,
+            metrics: {
+              initialIssueCount: 0,
+              finalIssueCount: 0,
+              pagesRequested: [],
+              pagesEdited: [],
+              auditCalls: 0,
+              refineCalls: 0,
+              polishCalls: 0,
+              rescueCalls: 0,
+              skipped: true,
+              passCount: 0,
+              estimatedTokens: 0,
+              estimatedCostEur: 0
+            },
+            finalValidation: { ok: true, issues: [] },
+            qaMetadata: {
+              qaComplete: false,
+              passCount: 0,
+              critiqueCalls: 0,
+              refineCalls: 0,
+              rescueCalls: 0,
+              refinedPages: [],
+              finalOk: true,
+              remainingIssueCodes: [],
+              estimatedTokens: 0,
+              estimatedCostEur: 0
+            }
+          };
       updatedStory = normalizeStoryOutput(assertStoryOutputForInput(qaLoop.story, input));
       if (!qaLoop.finalValidation.ok) {
         console.warn(
@@ -4207,7 +4452,9 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
           })
         );
       }
-      assertQaFinalOkOrThrow({ orderId, phase: "story_regen", qaLoop });
+      if (shouldRunNarrativeQaRewrites()) {
+        assertQaFinalOkOrThrow({ orderId, phase: "story_regen", qaLoop });
+      }
 
       const existingResults = Array.isArray(order.imageResultsJson)
         ? (order.imageResultsJson as Array<Record<string, any>>)
@@ -4228,6 +4475,8 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
             ...(order.metadata && typeof order.metadata === "object"
               ? (order.metadata as Record<string, unknown>)
               : {}),
+            finalStoryJson: updatedStory as Prisma.InputJsonValue,
+            storyWarnings: getStoryWarnings(updatedStory) as Prisma.InputJsonValue,
             storyJsonRaw: storyJsonRawSnapshot,
             qa: qaLoop.qaMetadata
           } as Prisma.InputJsonValue
@@ -4448,6 +4697,10 @@ function buildStoryJsonRawSnapshot(params: {
   orderId: string;
   runId?: string | null;
 }) {
+  const draftStoryJson =
+    detectStoryShape(params.storyResult.story) === "V3"
+      ? (stripCompatMirrorsFromV3Candidate(params.storyResult.story) as Record<string, unknown>)
+      : (params.storyResult.story as unknown as Record<string, unknown>);
   return {
     schemaVersion: 1,
     capturedAt: new Date().toISOString(),
@@ -4457,7 +4710,7 @@ function buildStoryJsonRawSnapshot(params: {
     status: params.storyResult.status,
     provider: env.LLM_PROVIDER,
     structuredOutputs: env.LLM_PROVIDER === "openai" ? Boolean(env.LLM_USE_STRUCTURED_OUTPUTS) : false,
-    draftStoryJson: params.storyResult.story as unknown as Record<string, unknown>,
+    draftStoryJson,
     llmDebug:
       params.storyResult.debug && typeof params.storyResult.debug === "object"
         ? (params.storyResult.debug as Record<string, unknown>)
@@ -5423,10 +5676,16 @@ function startPrintStuckTicker() {
       const metadataOps = asRecord(metadataRoot.ops);
       const lastProgressAt = typeof metadataOps.lastProgressAt === "string" ? metadataOps.lastProgressAt : "";
       const lastProgressTs = Date.parse(lastProgressAt);
+      const activeGenerationRunId =
+        typeof metadataOps.generationRunId === "string" ? metadataOps.generationRunId.trim() : "";
+      const requestedGenerationRunId = typeof runId === "string" ? runId.trim() : "";
+      const isRequestedActiveRun =
+        requestedGenerationRunId.length > 0 && activeGenerationRunId === requestedGenerationRunId;
       const generatingLockFresh =
         order.status === "GENERATING" &&
         Number.isFinite(lastProgressTs) &&
-        Date.now() - lastProgressTs < OPS_TIMEOUTS.STUCK_TTL_MS;
+        Date.now() - lastProgressTs < OPS_TIMEOUTS.STUCK_TTL_MS &&
+        !isRequestedActiveRun;
       if (generatingLockFresh && stage === "text") {
         logStage("job_skip_generating_fresh", { orderId, stage, lastProgressAt });
         logPipelineTrace(orderId, "LOCK_DENIED", {
@@ -5647,7 +5906,8 @@ function startPrintStuckTicker() {
         orderId,
         step: pipelineStep,
         version: "v1",
-        allowSteal: attempt > 1 || (stage === "text" && order.status !== "GENERATING")
+        allowSteal: attempt > 1 || (stage === "text" && order.status !== "GENERATING"),
+        generationRunId: runId ?? null
       });
       if (claim.shouldSkip) {
         logStage("job_skip_step", {

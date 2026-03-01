@@ -143,6 +143,47 @@ function defaultProgressSteps(order: { productType: string; printIncluded: boole
   };
 }
 
+function normalizeStepsForStatus(
+  order: {
+    status: string;
+    printIncluded: boolean;
+    metadata?: unknown;
+  },
+  steps: ProgressSteps
+): ProgressSteps {
+  if (order.status !== "ERROR") {
+    return steps;
+  }
+
+  const normalized: ProgressSteps = {
+    text: steps.text === "GENERATING" ? "pending" : steps.text,
+    images: steps.images === "GENERATING" ? "pending" : steps.images,
+    layout: steps.layout === "GENERATING" ? "pending" : steps.layout,
+    print: steps.print === "GENERATING" ? "pending" : steps.print
+  };
+
+  const ops = order.metadata && typeof order.metadata === "object" ? (order.metadata as any).ops : null;
+  const failedStep = String(ops?.lastError?.step ?? ops?.currentStep ?? "").toLowerCase();
+
+  if (failedStep === "story" || failedStep === "text") {
+    normalized.text = "pending";
+  } else if (failedStep === "images" || failedStep === "image") {
+    normalized.text = "done";
+    normalized.images = "pending";
+  } else if (failedStep === "layout" || failedStep === "pdf" || failedStep === "print_pdf") {
+    normalized.text = "done";
+    if (normalized.images !== "skipped") normalized.images = "done";
+    normalized.layout = "pending";
+  } else if (failedStep === "print") {
+    normalized.text = "done";
+    if (normalized.images !== "skipped") normalized.images = "done";
+    normalized.layout = "done";
+    if (order.printIncluded) normalized.print = "pending";
+  }
+
+  return normalized;
+}
+
 function computeProgressPercent(steps: ProgressSteps): number {
   const values = Object.values(steps);
   const total = values.length;
@@ -609,10 +650,11 @@ export async function orderRoutes(app: FastifyInstance) {
     } else if (order.status === "DONE" && (bookPdfAvailable || workbookPdfAvailable)) {
       state = "ready";
     }
-    const steps =
+    const rawSteps =
       order.progressSteps && typeof order.progressSteps === "object"
         ? (order.progressSteps as ProgressSteps)
         : defaultProgressSteps(order);
+    const steps = normalizeStepsForStatus(order, rawSteps);
     const stage = computeStage(steps, order.printIncluded);
     const message = userMessageForStage(stage, state);
     const imageStatus = toImageStatus(order);

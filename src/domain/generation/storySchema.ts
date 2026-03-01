@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const storySchema = z
   .object({
-    type: z.literal("STORY_JSON"),
+    type: z.literal("STORY_JSON_V3"),
     title: z.string().min(1),
     age_mode: z.enum(["COCON", "ACTION", "HEROIQUE"]),
     universe_category: z.string().min(1),
@@ -19,31 +19,31 @@ export const storySchema = z
       .strict(),
     book: z
       .object({
-        total_pages: z.number().int().positive(),
-        climax_pages_count: z.number().int().positive(),
+        total_spreads: z.number().int().positive(),
+        physical_pages: z.number().int().positive(),
         pegi_level: z.union([z.literal(3), z.literal(7)])
       })
       .strict(),
-    pages: z
+    scenes: z
       .array(
         z
           .object({
-            page: z.number().int().positive(),
-            text: z.string().min(1),
+            spread: z.number().int().positive(),
+            blocks: z.array(z.string().min(1)).min(3).max(6),
             secondary_echo: z.string().nullable(),
             beat_tag: z.enum(["intro", "explore", "challenge", "bond", "climax", "resolution"])
           })
           .strict()
       )
-      .min(1),
-    climax_pages: z.array(z.number().int().positive()).min(1),
+      .length(12),
+    climax_spreads: z.array(z.number().int().positive()).min(1),
     final_badge: z.string().min(1),
     closing_mantra: z.string().min(1),
-    page_summaries: z
+    scene_summaries: z
       .array(
         z
           .object({
-            page: z.number().int().positive(),
+            spread: z.number().int().positive(),
             beat_tag: z.enum(["intro", "explore", "challenge", "bond", "climax", "resolution"]),
             short_summary: z.string().min(1),
             must_include: z
@@ -68,7 +68,7 @@ export const storySchema = z
           })
           .strict()
       )
-      .min(1),
+      .length(12),
     safety: z
       .object({
         content_filter_strict: z.boolean(),

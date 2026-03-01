@@ -50,4 +50,44 @@ describe("generateStoryWithFallback", () => {
     expect(lastText).toContain(baseInput.symbolism.finalBadge);
     expect(lastText.split("\n").length).toBeGreaterThan(1);
   });
+
+  it("does not fallback on local STORY_ENGINE_V2_INVALID failures", async () => {
+    const err: any = new Error(
+      "STORY_ENGINE_V2_INVALID: page 4 must include direction symbol souffle; missing decision-driven victory marker"
+    );
+    err.code = "STORY_ENGINE_V2_INVALID";
+
+    await expect(
+      generateStoryWithFallback(baseInput as any, async () => {
+        throw err;
+      })
+    ).rejects.toMatchObject({
+      code: "STORY_ENGINE_V2_INVALID"
+    });
+  });
+
+  it("does not fallback on STORY_ENGINE_V2_RETRY_BUDGET failures", async () => {
+    const err: any = new Error(
+      "STORY_ENGINE_V2_RETRY_BUDGET: multiple draft calls in one story run are disabled"
+    );
+    err.code = "STORY_ENGINE_V2_RETRY_BUDGET";
+
+    await expect(
+      generateStoryWithFallback(baseInput as any, async () => {
+        throw err;
+      })
+    ).rejects.toMatchObject({
+      code: "STORY_ENGINE_V2_RETRY_BUDGET"
+    });
+  });
+
+  it("does not fallback on transport fetch failures", async () => {
+    await expect(
+      generateStoryWithFallback(baseInput as any, async () => {
+        throw new TypeError("fetch failed");
+      })
+    ).rejects.toMatchObject({
+      message: "fetch failed"
+    });
+  });
 });

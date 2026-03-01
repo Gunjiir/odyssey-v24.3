@@ -9,6 +9,7 @@ type GenerateJsonWithSchemaParams = {
   model: string;
   temperature: number;
   timeoutMs?: number;
+  retryAttempts?: number;
   system: string;
   user: string;
   schemaName: string;
@@ -48,7 +49,10 @@ function extractJson(payload: any): unknown | null {
 }
 
 export async function generateJsonWithSchema(params: GenerateJsonWithSchemaParams): Promise<unknown> {
-  const maxAttempts = 3;
+  const maxAttempts =
+    Number.isFinite(params.retryAttempts) && Number(params.retryAttempts) > 0
+      ? Math.max(1, Math.trunc(Number(params.retryAttempts)))
+      : 3;
   const requestTimeoutMs =
     Number.isFinite(params.timeoutMs) && Number(params.timeoutMs) > 0
       ? Math.trunc(Number(params.timeoutMs))

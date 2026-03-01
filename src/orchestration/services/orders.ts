@@ -374,6 +374,49 @@ export async function markOrderPaid(
   if (sessionPhotoRefsMetadata) {
     Object.assign(metadataJson, sessionPhotoRefsMetadata);
   }
+
+  const photoRefs = (metadataJson as any)?.sessionPhotoRefsV1?.byKind ?? {};
+  const hasChildPhoto = Array.isArray(photoRefs.child_photo) && photoRefs.child_photo.length > 0;
+  const hasParentPhoto = Array.isArray(photoRefs.parent_photo) && photoRefs.parent_photo.length > 0;
+  const identityRequired = hasChildPhoto || hasParentPhoto;
+  const configuredSceneryProvider = env.IMAGE_SCENERY_PROVIDER ?? env.IMAGE_PROVIDER;
+  const effectiveTextProvider = env.LLM_PROVIDER;
+  const effectiveSceneryProvider =
+    env.ODYSSEY_SIM_MODE || env.AI_SIM_MODE
+      ? "mock"
+      : process.env.SKIP_IMAGE_GENERATION === "true"
+      ? "placeholder"
+      : configuredSceneryProvider;
+  const effectiveIdentityProvider =
+    env.ODYSSEY_SIM_MODE || env.AI_SIM_MODE
+      ? "mock"
+      : identityRequired && process.env.IMAGE_IDENTITY_REPLICATE_ENABLED !== "false"
+      ? "replicate"
+      : "disabled";
+  const plannedStages = [
+    "text",
+    ...(existing.productType === "WORKBOOK" ? [] : ["image"]),
+    ...(existing.printIncluded && env.PRINT_ENABLED ? ["print"] : [])
+  ];
+  console.log(
+    JSON.stringify({
+      event: "order_boot",
+      orderId: existing.id,
+      orderNumber: (existing as any).orderNumber ?? null,
+      providers: {
+        text: effectiveTextProvider,
+        scenery: effectiveSceneryProvider,
+        identity: effectiveIdentityProvider
+      },
+      flags: {
+        NODE_ENV: env.NODE_ENV,
+        ODYSSEY_SIM_MODE: env.ODYSSEY_SIM_MODE,
+        AI_SIM_MODE: env.AI_SIM_MODE,
+        PROMPT_MODE: String(process.env.PROMPT_MODE ?? "dev")
+      },
+      enqueue: plannedStages
+    })
+  );
   const { paid, run } = await prisma.$transaction(async (tx) => {
     const updated = await tx.order.update({
       where: { id: orderId },

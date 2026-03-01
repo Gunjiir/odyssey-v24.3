@@ -5,6 +5,9 @@ import { sanitizeStoryTitle, validateStoryTitle } from "../domain/story/title.js
 const BANNED_TITLE_PATTERNS = [
   /\blivre magique\b/i,
   /\bincroyable aventure\b/i,
+  /\bmagique\b/i,
+  /\bincroyable\b/i,
+  /\baventure\b/i,
   /\bbadge\b/i,
   /\bcoeur vaillant\b/i,
   /\bc(?:oe|œur)ur vaillant\b/i,
@@ -175,8 +178,8 @@ function buildGeneratedStoryTitle(params: {
   intensity: StoryIntensity;
 }): string {
   const universe = normalizeUniverse(params.input.narrative.universeCategory);
-  const passionMotif = resolvePassionMotif(params.input);
   const challengeCue = resolveChallengeCue(params.input);
+  const posture = archetypePosture(params.input.narrative.archetype);
   const densitySeed = stableHash(
     [
       params.input.child.name,
@@ -188,21 +191,22 @@ function buildGeneratedStoryTitle(params: {
     ].join("|")
   );
   const challengeToken = challengeCue.split(/\s+/).find((token) => token.length > 4) ?? "passage";
+  const postureToken = posture.split(/\s+/).find((token) => token.length > 4) ?? "cap";
   const templates: Record<StoryIntensity, string[]> = {
     Douce: [
-      `Sous ${universe} et ${passionMotif}`,
+      `Sous ${universe} et ${challengeToken}`,
       `Le calme vers ${universe}`,
-      `${passionMotif} au bord du ${challengeToken}`
+      `${universe} au bord du ${postureToken}`
     ],
     Equilibree: [
-      `Cap sur ${universe} et ${passionMotif}`,
+      `Cap sur ${universe} et ${challengeToken}`,
       `Le passage vers ${universe}`,
-      `${passionMotif} quand ${challengeToken} s'ouvre`
+      `${universe} quand ${challengeToken} s'ouvre`
     ],
     Epique: [
-      `Serment d'${universe} et ${passionMotif}`,
+      `Serment d'${universe} et ${challengeToken}`,
       `Grand cap vers ${universe}`,
-      `${passionMotif} au seuil du ${challengeToken}`
+      `${universe} au seuil du ${challengeToken}`
     ]
   };
   const candidates = templates[params.intensity];
@@ -243,19 +247,18 @@ function buildBookBackBlurb(params: {
   const universe = normalizeUniverse(params.input.narrative.universeCategory);
   const challengeCue = resolveChallengeCue(params.input);
   const posture = archetypePosture(params.input.narrative.archetype);
+  const passion = resolvePassionMotif(params.input);
   const intensityLine =
     params.intensity === "Epique"
-      ? "Le rythme monte, mais le cap reste net."
+      ? "Le rythme se tend par endroits, sans rompre la sensation d'eclat."
       : params.intensity === "Equilibree"
-      ? "Le tempo alterne entre elan et respiration."
-      : "Le tempo reste doux, sans eviter les passages exigeants.";
-  return formatBlurbLines([
-    `${child} entre dans ${universe} avec un regard neuf.`,
-    `Le defi prend forme: ${challengeCue}.`,
-    `${capitalize(posture)}.`,
-    intensityLine,
-    "Chaque pas ouvre une route plus vaste."
-  ]);
+      ? "Le souffle alterne entre elan et suspension."
+      : "La progression reste douce, sans eviter les passages sensibles.";
+  return [
+    `${child} entre dans ${universe} comme on franchit un seuil longtemps observe de loin. Tout semble inviter a l'emerveillement, et pourtant ${challengeCue} continue de vibrer en sourdine, donnant au voyage une tension fine qui accompagne chaque page sans la refermer.`,
+    `Au fil du chemin, l'enjeu glisse moins vers l'exploit que vers une maniere neuve d'habiter chaque instant. Porte par ${passion}, l'enfant apprend que ${posture} peut deja transformer la facon d'approcher l'inconnu. ${intensityLine}`,
+    `Cette traversee laisse pressentir une croissance interieure, une presence plus vaste face au monde, une lumiere qui s'installe sans bruit. Quelque chose s'ouvre encore apres la derniere page, comme une promesse tenue en reserve.`
+  ].join("\n\n");
 }
 
 function buildWorkbookBackBlurb(childName: string): string {
@@ -297,4 +300,3 @@ export function resolveCoverStoryMeta(params: {
     workbookBackBlurb: buildWorkbookBackBlurb(params.input.child.name)
   };
 }
-

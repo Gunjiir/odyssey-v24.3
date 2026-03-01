@@ -48,11 +48,11 @@ export const sampleGenerationInput: GenerationInputV1 = validateGenerationInput(
     secondary: null
   },
   book: {
-    totalPages: 24,
-    climaxPagesCount: 3
+    totalPages: 12,
+    climaxPagesCount: 2
   },
   story: {
-    totalPages: 24
+    totalPages: 12
   },
   workbook: {
     totalPages: 50

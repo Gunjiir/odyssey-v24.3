@@ -55,9 +55,20 @@ export async function generateImagePrompts(params: {
     : null;
 
   const totalPages = STORY_IMAGE_PAGES_TOTAL;
+  const climaxPagesCount = Array.isArray((params.storyJson as any).climax_spreads)
+    ? Math.max(1, (params.storyJson as any).climax_spreads.length)
+    : Math.max(1, Math.min(2, Math.round(params.generationInput.book.climaxPagesCount / 2)));
+  const pageSummaries = Array.isArray((params.storyJson as any).scene_summaries)
+    ? (params.storyJson as any).scene_summaries.slice(0, totalPages).map((summary: any) => ({
+        page: Number(summary.spread ?? summary.page ?? 0),
+        beat_tag: summary.beat_tag,
+        short_summary: summary.short_summary,
+        must_include: Array.isArray(summary.must_include) ? summary.must_include : ["HERO"]
+      }))
+    : params.storyJson.page_summaries.slice(0, totalPages);
   const prompt = buildImagePromptLockedV1({
     input: params.generationInput,
-    pageSummaries: params.storyJson.page_summaries.slice(0, totalPages),
+    pageSummaries,
     totalPagesOverride: totalPages,
     identityHint:
       params.identityContext?.likenessTarget === "high" && identityHints
@@ -77,12 +88,12 @@ export async function generateImagePrompts(params: {
 
   const schema = createImagePromptsOutputSchema({
     totalPages,
-    climaxPagesCount: params.generationInput.book.climaxPagesCount
+    climaxPagesCount
   });
   const validated = schema.parse(
     alignImagePromptsToInput(parsed, {
       totalPages,
-      climaxPagesCount: params.generationInput.book.climaxPagesCount
+      climaxPagesCount
     })
   );
   if (params.identityContext && identityHints) {

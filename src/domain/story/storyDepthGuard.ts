@@ -6,6 +6,7 @@ export type StoryDepthIssue = {
 
 export type StoryDepthOptions = {
   requireContradiction?: boolean;
+  relaxedFailedAttempt?: boolean;
 };
 
 type PageText = { page: number; text: string };
@@ -43,6 +44,29 @@ const FAILED_ATTEMPT_MARKERS = [
   "plan se defait"
 ];
 
+const SOFT_FAILED_ATTEMPT_MARKERS = [
+  "bloque",
+  "bloqué",
+  "se bloque",
+  "resiste",
+  "résiste",
+  "cede sous ses pieds",
+  "cède sous ses pieds",
+  "glisse",
+  "recul",
+  "recule",
+  "s'arrete",
+  "s'arrête",
+  "n'avance plus",
+  "trop fort",
+  "grondement",
+  "ombre se dresse",
+  "passage se referme",
+  "heurte",
+  "bute",
+  "vacille"
+];
+
 const CONTRADICTION_PATTERNS = [
   /\bi want to\b[\s\S]{0,80}\bbut\b/i,
   /\bje veux\b[\s\S]{0,80}\bmais\b/i,
@@ -64,7 +88,12 @@ const SUBTLE_OPENING_HINTS = [
   "demain",
   "reste a apprendre",
   "still learning",
-  "still to learn"
+  "still to learn",
+  "commencer",
+  "horizon",
+  "plus loin",
+  "encore a decouvrir",
+  "encore a comprendre"
 ];
 
 const SEQUEL_BAIT_PATTERNS = [/to be continued/i, /\bpart 2\b/i, /\bnext episode\b/i];
@@ -132,6 +161,7 @@ export function validateStoryDepth(
   const issues: StoryDepthIssue[] = [];
   const patterns = localePatterns(locale);
   const requireContradiction = options?.requireContradiction ?? true;
+  const relaxedFailedAttempt = options?.relaxedFailedAttempt ?? false;
 
   for (const pattern of patterns) {
     const matchedPages = findPagesForPattern(pages, pattern);
@@ -155,7 +185,9 @@ export function validateStoryDepth(
   }
 
   const hasFailedAttempt = doubtPages.some((page) => hasMarker(page.text, FAILED_ATTEMPT_MARKERS));
-  if (!hasFailedAttempt) {
+  const hasSoftFailedAttempt =
+    relaxedFailedAttempt && doubtPages.some((page) => hasMarker(page.text, SOFT_FAILED_ATTEMPT_MARKERS));
+  if (!hasFailedAttempt && !hasSoftFailedAttempt) {
     issues.push({
       code: "MISSING_FAILED_ATTEMPT",
       message: "Missing failed-attempt marker in pages 7-9",

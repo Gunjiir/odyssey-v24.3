@@ -67,7 +67,7 @@ export function buildLockedPromptV1(
   };
 
   const outputSchema = `{
-  "type": "STORY_JSON",
+  "type": "STORY_JSON_V3",
   "title": "string",
   "age_mode": "COCON|ACTION|HEROIQUE",
   "universe_category": "string",
@@ -81,24 +81,24 @@ export function buildLockedPromptV1(
     "magic_symbol": "string"
   },
   "book": {
-    "total_pages": number,
-    "climax_pages_count": number,
+    "total_spreads": 12,
+    "physical_pages": 24,
     "pegi_level": 3|7
   },
-  "pages": [
+  "scenes": [
     {
-      "page": number,
-      "text": "string",
+      "spread": number,
+      "blocks": ["string", "..."],
       "secondary_echo": "string|null",
       "beat_tag": "intro|explore|challenge|bond|climax|resolution"
     }
   ],
-  "climax_pages": [number],
+  "climax_spreads": [number],
   "final_badge": "string",
   "closing_mantra": "string",
-  "page_summaries": [
+  "scene_summaries": [
     {
-      "page": number,
+      "spread": number,
       "beat_tag": "intro|explore|challenge|bond|climax|resolution",
       "short_summary": "string",
       "must_include": ["HERO", "..."]
@@ -124,9 +124,10 @@ export function buildLockedPromptV1(
     outputSchemaText: outputSchema,
     extraConstraints: [
       `ALLOWED_TOKENS_JSON=${JSON.stringify(ALLOWED_TOKENS)}`,
-      "NARRATIVE DYNAMICS (MANDATORY): every page must contain a concrete event, obstacle, or decision that changes the situation.",
-      "NARRATIVE DYNAMICS (MANDATORY): include setbacks and peripeties; avoid static descriptive pages.",
-      `TOTAL_PAGES_BOOK=${input.book.totalPages}`,
+      "NARRATIVE DYNAMICS (MANDATORY): every spread must contain a concrete event, obstacle, or decision that changes the situation.",
+      "NARRATIVE DYNAMICS (MANDATORY): include setbacks and peripeties; avoid static descriptive spreads.",
+      "TOTAL_SPREADS_BOOK=12",
+      "PHYSICAL_PAGES_BOOK=24",
       `FORM_INPUT_JSON=${JSON.stringify(input, null, 2)}`,
       outputLanguageBlock(languagePrimary)
     ]

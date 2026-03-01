@@ -30,6 +30,18 @@ const REASSURANCE_PATTERNS = [
 ];
 const ANCHOR_VOICE_CUE_PATTERN = /dans son imagination|in imagination|echo interieur|inner echo/i;
 
+function isLocalProseExpansionEnabled(): boolean {
+  const explicit = String(process.env.LOCAL_PROSE_EXPANSION_ENABLED ?? "")
+    .trim()
+    .toLowerCase();
+  if (explicit === "true" || explicit === "1" || explicit === "yes" || explicit === "on") {
+    return true;
+  }
+  return String(process.env.ODYSSEY_SIM_MODE ?? "")
+    .trim()
+    .toLowerCase() === "true";
+}
+
 function clampPage(page: number): number {
   return Math.max(1, Math.min(24, Math.trunc(page)));
 }
@@ -45,6 +57,13 @@ function ensurePunctuation(text: string): string {
   const next = String(text ?? "").replace(/\s+/g, " ").trim();
   if (!next) return next;
   return /[.!?]$/.test(next) ? next : `${next}.`;
+}
+
+function trimToExactWordBudget(text: string, budget: number): string {
+  if (budget <= 0) return "";
+  const words = String(text ?? "").match(/\p{L}[\p{L}'-]*/gu) ?? [];
+  if (words.length <= budget) return ensurePunctuation(String(text ?? ""));
+  return ensurePunctuation(words.slice(0, budget).join(" "));
 }
 
 function removeReassuranceSentences(text: string): string {
@@ -149,9 +168,9 @@ function buildPassionFallbackLine(params: {
 }): string {
   const { locale, moment, motif } = params;
   if (locale.startsWith("fr")) {
-    if (moment === "intro") return `Un objet discret revient: ${motif.objects[0]}.`;
-    if (moment === "utility") return `Dans l'action, l'enfant ${motif.microActions[0]} avec ${motif.objects[1]}.`;
-    return `En echo, ${motif.metaphors[0]}.`;
+    if (moment === "intro") return `${motif.objects[0]} reste visible, discret et familier.`;
+    if (moment === "utility") return `Au bon moment, l'enfant ${motif.microActions[0]} en gardant ${motif.objects[1]} tout pres de lui.`;
+    return `${motif.metaphors[0]} lui reste en memoire, sans prendre toute la place.`;
   }
   if (moment === "intro") return `A subtle object returns: ${motif.objects[0]}.`;
   if (moment === "utility") return `In action, the child ${motif.microActions[0]} with ${motif.objects[1]}.`;
@@ -229,6 +248,98 @@ function cleanupAfterSymbolLiteralRemoval(text: string): string {
     .replace(/\s+/g, " ")
     .trim();
   return ensurePunctuation(cleaned);
+}
+
+function dedupeExactSentences(text: string): string {
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const sentence of splitSentencesForFallback(text)) {
+    const normalized = sentence
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s'-]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    kept.push(sentence);
+  }
+  return ensurePunctuation(kept.join(" "));
+}
+
+function stripEndingTemplateArtifacts(text: string): string {
+  const cleaned = String(text ?? "")
+    .replace(/\bEn echo final,[^.?!]*[.?!]/gi, " ")
+    .replace(/\bAs a final echo,[^.?!]*[.?!]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return dedupeExactSentences(cleaned);
+}
+
+function ensureLiteralLeadLine(params: {
+  page: { page: number; text: string } | undefined;
+  literal: string;
+  line: string;
+  maxWords: number;
+}): boolean {
+  const page = params.page;
+  const literal = String(params.literal ?? "").trim();
+  if (!page || !literal) return false;
+  if (pagesContainingLiteral([page], literal).length) return false;
+  const before = page.text;
+  page.text = ensurePunctuation(`${params.line} ${page.text}`);
+  if (countWords(page.text) > params.maxWords) {
+    page.text = trimToWordLimit(page.text, params.maxWords);
+  }
+  return page.text !== before;
+}
+
+function rebalanceLiteralAcrossTargets(params: {
+  pages: Array<{ page: number; text: string }>;
+  byPage: Map<number, { page: number; text: string }>;
+  literal: string;
+  targets: number[];
+  maxMentions: number;
+  buildLine: (pageNo: number) => string;
+  maxWords: number;
+}): number[] {
+  const literal = String(params.literal ?? "").trim();
+  if (!literal) return [];
+  const patched = new Set<number>();
+  const cleanTargets = [...new Set(params.targets.map((page) => clampPage(page)))].filter(Boolean);
+
+  for (const pageNo of cleanTargets) {
+    const page = params.byPage.get(pageNo);
+    if (!page) continue;
+    if (
+      ensureLiteralLeadLine({
+        page,
+        literal,
+        line: params.buildLine(pageNo),
+        maxWords: params.maxWords
+      })
+    ) {
+      patched.add(page.page);
+    }
+  }
+
+  for (const pageNumber of removeConsecutiveLiteralMentions({
+    pages: params.pages,
+    literal,
+    preservePages: cleanTargets
+  })) {
+    patched.add(pageNumber);
+  }
+
+  for (const pageNumber of capSymbolMentionsWithPreserve({
+    pages: params.pages,
+    literal,
+    max: params.maxMentions,
+    preservePages: cleanTargets
+  })) {
+    patched.add(pageNumber);
+  }
+
+  return [...patched];
 }
 
 function capSymbolMentionsWithPreserve(params: {
@@ -441,60 +552,54 @@ function ensureMinWordCountOnPage(
   let changed = false;
   const fillerPool = locale.startsWith("fr")
     ? [
-        "Le decor repond par un detail utile, et l'enfant ajuste son pas.",
-        "Un signe discret dans la scene aide l'enfant a choisir la suite.",
-        "Le geste reste simple, mais il change la maniere d'avancer.",
-        "La tension reste douce, et l'enfant observe avant d'agir.",
-        "Un compagnon discret reste present, comme un soutien silencieux."
+        "L'enfant observe mieux ce qui bouge devant lui, puis reprend un geste simple avec plus de calme.",
+        "Le lieu reste vivant autour de lui, avec une lumiere, un son et une matiere qui l'aident a comprendre la suite.",
+        "Rien ne devient facile d'un coup, pourtant un petit detail concret rend sa prochaine decision plus nette.",
+        "A ses cotes, une presence fiable ne parle pas trop et laisse surtout la place a un vrai mouvement.",
+        "Le pas suivant reste modeste, mais il change la scene parce qu'il est choisi avec plus d'attention."
       ]
     : [
-        "The scene answers with a useful detail, and the child adjusts their step.",
-        "A quiet sign in the scene helps the child choose what comes next.",
-        "The action stays simple, but it changes how the child moves forward.",
-        "The tension stays gentle, and the child watches before acting.",
-        "A gentle companion cue stays present like silent support."
+        "Around the child, light, sound, and movement shift gently, and the scene becomes easier to understand and easier to face.",
+        "A quiet detail returns and helps the child choose one clear action instead of staying frozen in uncertainty.",
+        "The setting does not erase tension, but it offers a concrete foothold, and the child moves forward with steadier attention.",
+        "Nearby, a calm friendly presence remains readable, like silent support that helps the child keep pace without rushing.",
+        "The movement stays modest, yet it changes the moment, because the child watches better, breathes better, and acts with more precision."
       ];
-  const fillerShortPool = locale.startsWith("fr")
-    ? [
-        "L'enfant agit encore, avec attention.",
-        "Un detail utile revient.",
-        "Le pas reste choisi.",
-        "Le geste se precise."
-      ]
-    : [
-        "The child acts again, carefully.",
-        "A useful detail returns.",
-        "The step stays intentional.",
-        "The movement becomes clearer."
-      ];
-  let guard = 0;
-  while (countWords(page.text) < minWords && guard < 8) {
-    const currentWords = countWords(page.text);
-    const remaining = minWords - currentWords;
-    const filler = fillerPool[(page.page + guard) % fillerPool.length] ?? fillerPool[0]!;
-    const fillerShort =
-      fillerShortPool[(page.page + guard) % fillerShortPool.length] ?? fillerShortPool[0]!;
-    const fillerWords = countWords(filler);
-    const fillerShortWords = Math.max(1, countWords(fillerShort));
-    const pageAlreadyHasLong = new RegExp(escapeRegex(filler), "i").test(page.text);
-    const pageAlreadyHasShort = new RegExp(escapeRegex(fillerShort), "i").test(page.text);
-    const candidate =
-      !pageAlreadyHasLong && currentWords + fillerWords <= maxWords
-        ? filler
-        : !pageAlreadyHasShort && currentWords + fillerShortWords <= maxWords
-        ? fillerShort
-        : remaining > 0
-        ? String(fillerShort)
-            .split(/\s+/)
-            .slice(0, Math.max(1, Math.min(remaining, maxWords - currentWords)))
-            .join(" ")
-        : "";
-    if (!candidate.trim()) break;
-    const before = page.text;
-    page.text = ensurePunctuation(`${page.text} ${candidate}`);
-    if (page.text !== before) changed = true;
-    guard += 1;
-    if (countWords(page.text) >= maxWords) break;
+  const currentWords = countWords(page.text);
+  if (currentWords < minWords) {
+    const available = Math.max(0, maxWords - currentWords);
+    const target = Math.max(0, Math.min(available, minWords - currentWords));
+    let remaining = target;
+    let buffer = page.text;
+    let guard = 0;
+    while (remaining > 0 && guard < fillerPool.length * 2) {
+      const filler = fillerPool[(page.page + guard) % fillerPool.length] ?? fillerPool[0]!;
+      const candidate = trimToExactWordBudget(filler, remaining);
+      const candidateWords = countWords(candidate);
+      if (!candidateWords) break;
+      const before = buffer;
+      buffer = ensurePunctuation(`${buffer} ${candidate}`);
+      if (buffer !== before) {
+        changed = true;
+        remaining = Math.max(0, target - (countWords(buffer) - currentWords));
+      } else {
+        break;
+      }
+      guard += 1;
+    }
+    if (countWords(buffer) < minWords) {
+      const fallback = locale.startsWith("fr")
+        ? "Le monde ne cede pas d'un coup, pourtant l'enfant observe mieux, reprend son souffle, trouve un appui concret et choisit enfin un geste plus juste pour continuer."
+        : "The world does not yield at once, yet the child watches more closely, steadies their breath, finds a concrete foothold, and chooses a truer next move.";
+      const missing = Math.max(0, minWords - countWords(buffer));
+      const candidate = trimToExactWordBudget(fallback, missing);
+      const before = buffer;
+      buffer = ensurePunctuation(`${buffer} ${candidate}`);
+      if (buffer !== before) {
+        changed = true;
+      }
+    }
+    page.text = buffer;
   }
   if (countWords(page.text) > maxWords) {
     const before = page.text;
@@ -504,11 +609,44 @@ function ensureMinWordCountOnPage(
   return changed;
 }
 
+function shouldNormalizeWordRangeOnPage(issues: StoryQaIssue[], pageNo: number, totalPages: number): boolean {
+  return issues.some((issue) => {
+    const safePage = clampPage(issue.page);
+    return (
+      safePage === pageNo &&
+      (issue.code === "WORD_UNDER_MIN" ||
+        issue.code === "WORD_OVER_MAX" ||
+        (issue.code === "ENDING_SUBTLE_OPENING_MISSING" && pageNo === totalPages))
+    );
+  });
+}
+
+function ensureEndingSubtleOpening(
+  page: { page: number; text: string } | undefined,
+  locale: string,
+  maxWords: number
+): boolean {
+  if (!page) return false;
+  const line = locale.startsWith("fr")
+    ? "Au loin, une autre aube laisse encore quelque chose a apprendre."
+    : "Beyond this moment, another dawn leaves more to learn.";
+  const lineWords = countWords(line);
+  if (new RegExp(escapeRegex(line), "i").test(page.text)) return false;
+  const before = page.text;
+  const budgetForBase = Math.max(1, maxWords - lineWords);
+  const base = countWords(before) > budgetForBase ? trimToWordLimit(before, budgetForBase) : before;
+  page.text = ensurePunctuation(`${base} ${line}`);
+  return page.text !== before;
+}
+
 export function applyDeterministicFallbackPatches(params: {
   story: StoryOutput;
   generationInput: GenerationInputV1;
   issues: StoryQaIssue[];
 }): { story: StoryOutput; patchedPages: number[] } {
+  if (!isLocalProseExpansionEnabled()) {
+    return { story: params.story, patchedPages: [] };
+  }
   if (!params.issues.length) return { story: params.story, patchedPages: [] };
   const locale = String(params.generationInput.languages.primary ?? "fr").toLowerCase();
   const anchors = normalizeAnchorsFromGenerationInput({
@@ -581,6 +719,12 @@ export function applyDeterministicFallbackPatches(params: {
     .split(/\s+/)
     .slice(0, 6)
     .join(" ");
+  const normalizedDirectionTargets = (symbol.usagePlan?.directionPages ?? [4, 18, 24])
+    .map((page) => normalizePageToStory(page, totalPages))
+    .filter((page, index, arr) => page >= 1 && page <= totalPages && arr.indexOf(page) === index);
+  const normalizedObstacleTargets = (symbol.usagePlan?.obstaclePages ?? [8, 14, 20])
+    .map((page) => normalizePageToStory(page, totalPages))
+    .filter((page, index, arr) => page >= 1 && page <= totalPages && arr.indexOf(page) === index);
 
   if (hasIssue(issues, "WORD_UNDER_MIN")) {
     for (const issue of issues.filter((entry) => entry.code === "WORD_UNDER_MIN")) {
@@ -603,7 +747,7 @@ export function applyDeterministicFallbackPatches(params: {
     const targetPage = byPage.get(10) ?? byPage.get(9) ?? byPage.get(clampPage(10));
     if (targetPage) {
       const marker = locale.startsWith("fr")
-        ? "L'enfant decide d'agir et choisit un geste simple pour avancer."
+        ? "L'enfant decide d'agir et fait un geste simple pour continuer."
         : "The child decides to act and chooses one simple move to continue.";
       const decisionPresent = nextPages.some(
         (page) =>
@@ -630,7 +774,7 @@ export function applyDeterministicFallbackPatches(params: {
       const trigger = fearMotif.triggers[0] ?? (locale.startsWith("fr") ? "la scene se resserre" : "the scene narrows");
       const action = fearMotif.microActions[0] ?? (locale.startsWith("fr") ? "respire trois fois" : "take three calm breaths");
       const line = locale.startsWith("fr")
-        ? `Le declencheur revient: ${trigger}. L'enfant hesite, puis ${action}.`
+        ? `Quand ${trigger}, l'enfant hesite, puis choisit de ${action}.`
         : `The trigger returns: ${trigger}. The child hesitates, then ${action}.`;
       const pageAlreadyHasFearCue = hasAnyPhraseInRange(
         [targetPage],
@@ -656,7 +800,7 @@ export function applyDeterministicFallbackPatches(params: {
       if (!targetPage) continue;
       const action = fearMotif.microActions[0] ?? (locale.startsWith("fr") ? "respire trois fois" : "take three calm breaths");
       const line = locale.startsWith("fr")
-        ? `Au moment du choix, l'enfant ${action} avant d'avancer.`
+        ? `Au moment du choix, l'enfant prend appui sur lui-meme, ${action}, puis avance encore.`
         : `At the moment of choice, the child ${action} before moving on.`;
       const pageAlreadyHasAction = hasAnyPhraseInRange(
         [targetPage],
@@ -1342,16 +1486,18 @@ export function applyDeterministicFallbackPatches(params: {
 
   const finalWordRangePages = new Set<number>();
   for (const issue of issues) {
-    if (issue.code === "WORD_UNDER_MIN" || issue.code === "WORD_OVER_MAX") {
+    if (
+      issue.code === "WORD_UNDER_MIN" ||
+      issue.code === "WORD_OVER_MAX" ||
+      (issue.code === "ENDING_SUBTLE_OPENING_MISSING" && clampPage(issue.page) === totalPages)
+    ) {
       finalWordRangePages.add(clampPage(issue.page));
     }
-  }
-  for (const pageNo of patched) {
-    finalWordRangePages.add(clampPage(pageNo));
   }
   for (const pageNo of finalWordRangePages) {
     const page = byPage.get(pageNo);
     if (!page) continue;
+    if (!shouldNormalizeWordRangeOnPage(issues, pageNo, totalPages)) continue;
     const before = page.text;
     if (countWords(page.text) < ageWordProfile.minWordsPerSpread) {
       ensureMinWordCountOnPage(
@@ -1365,6 +1511,64 @@ export function applyDeterministicFallbackPatches(params: {
       enforceWordCapOnPage(page, ageWordProfile.maxWordsPerSpread);
     }
     if (page.text !== before) patched.add(page.page);
+  }
+
+  if (hasIssue(issues, "ENDING_SUBTLE_OPENING_MISSING")) {
+    const targetPage = byPage.get(totalPages) ?? byPage.get(12) ?? byPage.get(clampPage(12));
+    if (targetPage) {
+      const cleanedEnding = stripEndingTemplateArtifacts(targetPage.text);
+      if (cleanedEnding && cleanedEnding !== targetPage.text) {
+        targetPage.text = cleanedEnding;
+        patched.add(targetPage.page);
+      }
+    }
+    if (ensureEndingSubtleOpening(targetPage, locale, ageWordProfile.maxWordsPerSpread) && targetPage) {
+      if (countWords(targetPage.text) < ageWordProfile.minWordsPerSpread) {
+        ensureMinWordCountOnPage(
+          targetPage,
+          ageWordProfile.minWordsPerSpread,
+          ageWordProfile.maxWordsPerSpread,
+          locale
+        );
+      }
+      patched.add(targetPage.page);
+    }
+  }
+
+  if (hasIssue(issues, "SYMBOL_CONSECUTIVE") || hasIssue(issues, "SYMBOL_LOW_OCCURRENCE")) {
+    for (const pageNumber of rebalanceLiteralAcrossTargets({
+      pages: nextPages,
+      byPage,
+      literal: directionSymbol,
+      targets: normalizedDirectionTargets,
+      maxMentions: 3,
+      maxWords: ageWordProfile.maxWordsPerSpread,
+      buildLine: (pageNo) =>
+        locale.startsWith("fr")
+          ? pageNo === normalizedDirectionTargets[normalizedDirectionTargets.length - 1]
+            ? `${directionSymbol} guide encore le pas.`
+            : `${directionSymbol} revient comme un repere discret.`
+          : pageNo === normalizedDirectionTargets[normalizedDirectionTargets.length - 1]
+          ? `${directionSymbol} still guides the next step.`
+          : `${directionSymbol} returns as a quiet landmark.`
+    })) {
+      patched.add(pageNumber);
+    }
+
+    for (const pageNumber of rebalanceLiteralAcrossTargets({
+      pages: nextPages,
+      byPage,
+      literal: obstacleSymbol,
+      targets: normalizedObstacleTargets,
+      maxMentions: 3,
+      maxWords: ageWordProfile.maxWordsPerSpread,
+      buildLine: () =>
+        locale.startsWith("fr")
+          ? `${obstacleSymbol} revient comme un obstacle discret.`
+          : `${obstacleSymbol} returns as a quiet obstacle.`
+    })) {
+      patched.add(pageNumber);
+    }
   }
 
   if (
@@ -1464,6 +1668,16 @@ export function applyDeterministicFallbackPatches(params: {
         if (aliasHits.length >= 3) break;
         injectCentralOnPage(pageNo, pageNo >= lateStart ? "late" : pageNo <= 4 ? "early" : "mid");
         aliasHits = pagesContainingLiteral(nextPages, centralSymbolName).sort((a, b) => a - b);
+      }
+    }
+  }
+
+  if (hasIssue(issues, "ENDING_SUBTLE_OPENING_MISSING")) {
+    const targetPage = byPage.get(totalPages) ?? byPage.get(12) ?? byPage.get(clampPage(12));
+    if (targetPage) {
+      targetPage.text = stripEndingTemplateArtifacts(targetPage.text);
+      if (ensureEndingSubtleOpening(targetPage, locale, ageWordProfile.maxWordsPerSpread)) {
+        patched.add(targetPage.page);
       }
     }
   }

@@ -63,6 +63,34 @@ import { findOrderByNumber } from "../../services/orderLookup.js";
 import { getImageModeForPage } from "../../config/imagePlan.js";
 
 const prismaAny = prisma as any;
+const TEXT_QUEUE_PREFIX = "bull:text-generation";
+
+async function purgeDevTextQueueJobsForOrder(orderId: string) {
+  const jobIdPrefix = `order__${orderId}`;
+  const listKeys = [
+    `${TEXT_QUEUE_PREFIX}:active`,
+    `${TEXT_QUEUE_PREFIX}:wait`,
+    `${TEXT_QUEUE_PREFIX}:paused`
+  ];
+  const zsetKeys = [
+    `${TEXT_QUEUE_PREFIX}:delayed`,
+    `${TEXT_QUEUE_PREFIX}:prioritized`,
+    `${TEXT_QUEUE_PREFIX}:marker`
+  ];
+  const keys = await redis.keys(`${TEXT_QUEUE_PREFIX}:${jobIdPrefix}*`);
+
+  for (const key of keys) {
+    const suffix = key.slice(`${TEXT_QUEUE_PREFIX}:`.length);
+    if (!suffix.startsWith(jobIdPrefix)) continue;
+    for (const listKey of listKeys) {
+      await redis.lrem(listKey, 0, suffix);
+    }
+    for (const zsetKey of zsetKeys) {
+      await redis.zrem(zsetKey, suffix);
+    }
+    await redis.del(key);
+  }
+}
 
 export async function devRoutes(app: FastifyInstance) {
   app.addHook("onRequest", requireDevTools);
@@ -341,6 +369,29 @@ export async function devRoutes(app: FastifyInstance) {
             return next;
           })()
         : undefined;
+    const baseMetadata =
+      (cleanedMetadata ??
+        (order.metadata && typeof order.metadata === "object" ? { ...(order.metadata as Record<string, unknown>) } : {})) as Record<string, any>;
+    const previousOps =
+      baseMetadata.ops && typeof baseMetadata.ops === "object" ? { ...(baseMetadata.ops as Record<string, unknown>) } : {};
+    const nowIso = new Date().toISOString();
+    const nextMetadata: Record<string, unknown> = {
+      ...baseMetadata,
+      ops: {
+        ...previousOps,
+        runId: run.runId,
+        generationRunId: run.runId,
+        currentStep: "text",
+        startedAt: nowIso,
+        lastProgressAt: nowIso,
+        progress: {
+          totalPages: 12,
+          message: "queued:text"
+        }
+      }
+    };
+
+    await purgeDevTextQueueJobsForOrder(order.id);
 
     await prisma.order.update({
       where: { id: order.id },
@@ -349,13 +400,13 @@ export async function devRoutes(app: FastifyInstance) {
         finishedAt: null,
         errorCode: null,
         errorMessage: null,
+        metadata: nextMetadata as any,
         ...(body.force && order.status === "DONE"
           ? {
               bookPdfUrl: null,
               workbookPdfUrl: null,
               packPdfUrl: null,
-              ...(cleanedAssets ? { assetsJson: cleanedAssets as any } : {}),
-              ...(cleanedMetadata ? { metadata: cleanedMetadata as any } : {})
+              ...(cleanedAssets ? { assetsJson: cleanedAssets as any } : {})
             }
           : {})
       }

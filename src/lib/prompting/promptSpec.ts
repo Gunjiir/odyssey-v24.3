@@ -121,15 +121,16 @@ function resolvePageWordTarget(context: PromptContext): {
 function buildPageShapeRule(context: PromptContext): string {
   const target = resolvePageWordTarget(context);
   return [
-    'pages[].text must be 2-3 short paragraphs separated by "\\n\\n".',
-    "Age-aware target word counts per page: ages 3-6 => 110-150 words; ages 7-9 => 160-220 words; HEROIQUE (typically 10-12) => 250-300 words.",
-    `For this request, target ${target.min}-${target.max} words per page.`
+    "scenes[].blocks must contain 3-6 short narrative blocks.",
+    "Each block must contain 1-2 sentences of in-world prose only.",
+    "Age-aware target word counts per spread: ages 3-6 => 110-150 words; ages 7-9 => 160-220 words; HEROIQUE (typically 10-12) => 250-300 words.",
+    `For this request, target ${target.min}-${target.max} words per spread.`
   ].join(" ");
 }
 
 function buildMustIncludeEnumRule(): string {
   return [
-    "For page_summaries[].must_include, use ONLY enum tags from this allowlist:",
+    "For scene_summaries[].must_include, use ONLY enum tags from this allowlist:",
     MUST_INCLUDE_ENUM_TOKENS.join(", "),
     "Do not output free-text nouns or objects in must_include (bad examples: lanterne, grotte, tempete, tresor).",
     "Translate concrete objects/ideas into the closest enum tag."
@@ -168,7 +169,7 @@ export function buildBaseSpec(context: PromptContext): PromptSpec {
       "title_field_rule",
       "core",
       20,
-      "No titles inside pages[].text; title only in top-level `title` field.",
+      "No titles inside scenes[].blocks; title only in top-level `title` field.",
       { prodKeep: true }
     ),
     section(
@@ -203,7 +204,7 @@ export function buildBaseSpec(context: PromptContext): PromptSpec {
       "arc_determinism",
       "core",
       60,
-      "Exactly TOTAL_PAGES_BOOK pages, deterministic progression, stable ordering. Keep structured arc intact while prose remains natural.",
+      "Exactly 12 spreads, deterministic progression, stable ordering. Keep structured arc intact while prose remains natural.",
       { prodKeep: true }
     ),
     section(
@@ -248,7 +249,7 @@ export function buildBaseSpec(context: PromptContext): PromptSpec {
       "challenge_rules",
       "core",
       120,
-      "Each page summary must mention both externalChallenge and internalChallenge plainly. Keep at least one ally and one symbolic challenge. Internal challenge remains non-traumatic. Default pattern applies unless explicitly overridden.",
+      "Each scene summary must mention the emotional and external pressure plainly. Keep at least one ally and one symbolic challenge. Internal challenge remains non-traumatic. Default pattern applies unless explicitly overridden.",
       { prodKeep: true }
     ),
     section(
@@ -351,7 +352,7 @@ export function buildBaseSpec(context: PromptContext): PromptSpec {
     version: "V4",
     system: "You are ODYSSEY_ENGINE.",
     sections,
-    outputSchemaText: safe(context.outputSchemaText, "{\"type\":\"STORY_JSON\"}"),
+    outputSchemaText: safe(context.outputSchemaText, "{\"type\":\"STORY_JSON_V3\"}"),
     bannedPatterns: [/\bROLE:/i, /\bGLOBAL CONSTRAINTS\b/i, /\bSTORY ENGINE\b/i, /{{.*}}/]
   };
 }

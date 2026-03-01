@@ -80,4 +80,20 @@ describe("normalizeStoryOutput", () => {
     expect(text).not.toMatch(/\bc(?:oe|oeu|\u0153)ur vaillant\b/i);
     expect(text).not.toMatch(/\bthe\b/i);
   });
+
+  it("rewrites local template/meta phrasing into neutral prose before leakage rejection", () => {
+    const input = storyInput(
+      'Dans son imagination, *garde ton rythme, doucement*. Au moment utile, le heros utiliser un accessoire de poche. En echo final, comme une braise qui tient reste en filigrane. vague sombre reste en lisiere de la scene.'
+    );
+
+    const normalized = normalizeStoryOutput(input);
+    const text = normalized.pages[0].text;
+
+    expect(text).not.toMatch(/\bdans son imagination\b/i);
+    expect(text).not.toMatch(/\bau moment utile\b/i);
+    expect(text).not.toMatch(/\ben echo final\b/i);
+    expect(text).not.toMatch(/\breste en lisiere de la scene\b/i);
+    expect(text).not.toMatch(/\ble heros utiliser\b/i);
+    expect(text).not.toMatch(/\*/);
+  });
 });

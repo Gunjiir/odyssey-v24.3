@@ -1,5 +1,6 @@
 import type { GenerationInputV1 } from "../../generation/generationInput.js";
 import type { StoryOutput } from "../../generation/storyOutput.schema.js";
+import { syncCompatTextIntoScenes } from "../../generation/storyOutput.schema.js";
 import type { LLMProvider } from "../../../providers/llm/factory.js";
 import { ageProfile } from "../ageProfile.js";
 import { normalizeAnchors, normalizeFear, normalizePassions } from "../motifs/normalize.js";
@@ -24,6 +25,18 @@ import {
 } from "../universeArchetypeBinding.js";
 import { buildStagePrompt } from "../../../lib/prompting/stagePrompt.js";
 import { applyDeterministicFallbackPatches } from "./fallbackPatch.js";
+
+function isLocalProseExpansionEnabled(): boolean {
+  const explicit = String(process.env.LOCAL_PROSE_EXPANSION_ENABLED ?? "")
+    .trim()
+    .toLowerCase();
+  if (explicit === "true" || explicit === "1" || explicit === "yes" || explicit === "on") {
+    return true;
+  }
+  return String(process.env.ODYSSEY_SIM_MODE ?? "")
+    .trim()
+    .toLowerCase() === "true";
+}
 
 function clampPage(page: number): number {
   return Math.max(1, Math.min(24, Math.trunc(page)));
@@ -329,7 +342,7 @@ function mergePageEdits(story: StoryOutput, edits: Array<{ page: number; text: s
     if (!nextText) return page;
     return { ...page, text: nextText };
   });
-  return { ...story, pages };
+  return syncCompatTextIntoScenes({ ...story, pages } as StoryOutput);
 }
 
 function applyPostRefineQaGuard(params: {
@@ -377,11 +390,15 @@ function applyPostRefineQaGuard(params: {
   if (!scopedIssues.length) {
     return { story: params.story, patchedPages: [] };
   }
-  return applyDeterministicFallbackPatches({
+  const patched = applyDeterministicFallbackPatches({
     story: params.story,
     generationInput: params.generationInput,
     issues: scopedIssues
   });
+  return {
+    story: syncCompatTextIntoScenes(patched.story),
+    patchedPages: patched.patchedPages
+  };
 }
 
 function deterministicRefinePage(params: {
@@ -692,7 +709,9 @@ export async function runRefinePass(params: {
   maxTotalChars?: number;
   model?: string;
   temperature?: number;
+  extraConstraints?: string[];
 }): Promise<{ story: StoryOutput; editedPages: number[]; mode: "deterministic" | "llm" }> {
+  const allowLocalProseExpansion = isLocalProseExpansionEnabled();
   const maxPagesToFix = Math.max(
     1,
     Math.min(24, Math.trunc(params.maxPagesToFix ?? QA_MAX_PAGES_TO_FIX))
@@ -777,6 +796,9 @@ export async function runRefinePass(params: {
   }
 
   if (params.mode === "sim" || !params.llm) {
+    if (!allowLocalProseExpansion) {
+      return { story: params.story, editedPages: [], mode: "deterministic" };
+    }
     const edits = cappedPages.map((page) => {
       const original = params.story.pages.find((item) => item.page === page)?.text ?? "";
       const refined = deterministicRefinePage({
@@ -900,7 +922,8 @@ export async function runRefinePass(params: {
           utilityPage: motifPlan.passions[index]?.utilityPage ?? 14,
           callbackPage: motifPlan.passions[index]?.callbackPage ?? 24
         }))
-      )}`
+      )}`,
+      ...(Array.isArray(params.extraConstraints) ? params.extraConstraints.filter(Boolean) : [])
     ]
   }).prompt;
 
@@ -943,15 +966,13 @@ export async function runRefinePass(params: {
           passionLines
         });
         const noMeta = sanitizeNarrativeText(replaceBannedPhrases(entry.text, locale), locale).text;
-        const bounded = applyWordBudget(
-          noMeta || replaceBannedPhrases(entry.text, locale),
-          budget.minWords,
-          budget.maxWords,
-          budgetPad
-        );
+        const baseText = noMeta || replaceBannedPhrases(entry.text, locale);
+        const bounded = allowLocalProseExpansion
+          ? applyWordBudget(baseText, budget.minWords, budget.maxWords, budgetPad)
+          : trimToWords(ensureEndPunctuation(baseText), budget.maxWords);
         const localPageIssues = issuesByPage.get(entry.page) ?? [];
         const reinforced =
-          localPageIssues.length > 0
+          allowLocalProseExpansion && localPageIssues.length > 0
             ? deterministicRefinePage({
                 page: entry.page,
                 text: bounded,
@@ -991,47 +1012,49 @@ export async function runRefinePass(params: {
         return { page: entry.page, text: reinforced };
       });
     const sanitizedPageSet = new Set(sanitized.map((entry) => entry.page));
-    const deterministicMissing = cappedPages
-      .filter((page) => !sanitizedPageSet.has(page))
-      .filter((page) => (issuesByPage.get(page) ?? []).length > 0)
-      .map((page) => {
-        const original = params.story.pages.find((item) => item.page === page)?.text ?? "";
-        return {
-          page,
-          text: deterministicRefinePage({
-            page,
-            text: original,
-            profileMin: profile.minWordsPerSpread,
-            profileMax: profile.maxWordsPerSpread,
-            locale,
-            symbolName,
-            localIssues: issuesByPage.get(page) ?? [],
-            deltaPercent,
-            fearTrigger: fearMotif.triggers[0],
-            fearAction: fearMotif.microActions[0],
-            passionLines,
-            passionLabels,
-            refugePhrase: normalizedAnchors.refugePhrase ?? null,
-            parentName: normalizedAnchors.parentName ?? null,
-            doudouName: normalizedAnchors.doudouName ?? null,
-            animalName: normalizedAnchors.animalName ?? null,
-            refugePlanPages,
-            anchorName: anchorMotif.anchorName,
-            anchorVoiceLines: anchorMotif.anchorVoiceLines,
-            anchorVoicePages: anchorsPlan.imaginaryVoice.pages.map((entry) =>
-              normalizePageToStory(entry, storyPageCount)
-            ),
-            anchorIntroPage: normalizePageToStory(anchorsPlan.doudouNamePages[0] ?? 2, storyPageCount),
-            anchorCallbackPage: normalizePageToStory(
-              anchorsPlan.doudouNamePages[2] ?? storyPageCount,
-              storyPageCount
-            ),
-            storyPageCount,
-            universeCue: universeProfile.sensoryCues[0] ?? universeProfile.recurringObject,
-            archetypeAction: archetypeProfile.microActions[0] ?? archetypeProfile.decisionAction
+    const deterministicMissing = allowLocalProseExpansion
+      ? cappedPages
+          .filter((page) => !sanitizedPageSet.has(page))
+          .filter((page) => (issuesByPage.get(page) ?? []).length > 0)
+          .map((page) => {
+            const original = params.story.pages.find((item) => item.page === page)?.text ?? "";
+            return {
+              page,
+              text: deterministicRefinePage({
+                page,
+                text: original,
+                profileMin: profile.minWordsPerSpread,
+                profileMax: profile.maxWordsPerSpread,
+                locale,
+                symbolName,
+                localIssues: issuesByPage.get(page) ?? [],
+                deltaPercent,
+                fearTrigger: fearMotif.triggers[0],
+                fearAction: fearMotif.microActions[0],
+                passionLines,
+                passionLabels,
+                refugePhrase: normalizedAnchors.refugePhrase ?? null,
+                parentName: normalizedAnchors.parentName ?? null,
+                doudouName: normalizedAnchors.doudouName ?? null,
+                animalName: normalizedAnchors.animalName ?? null,
+                refugePlanPages,
+                anchorName: anchorMotif.anchorName,
+                anchorVoiceLines: anchorMotif.anchorVoiceLines,
+                anchorVoicePages: anchorsPlan.imaginaryVoice.pages.map((entry) =>
+                  normalizePageToStory(entry, storyPageCount)
+                ),
+                anchorIntroPage: normalizePageToStory(anchorsPlan.doudouNamePages[0] ?? 2, storyPageCount),
+                anchorCallbackPage: normalizePageToStory(
+                  anchorsPlan.doudouNamePages[2] ?? storyPageCount,
+                  storyPageCount
+                ),
+                storyPageCount,
+                universeCue: universeProfile.sensoryCues[0] ?? universeProfile.recurringObject,
+                archetypeAction: archetypeProfile.microActions[0] ?? archetypeProfile.decisionAction
+              })
+            };
           })
-        };
-      });
+      : [];
     const merged = mergePageEdits(params.story, [...sanitized, ...deterministicMissing]);
     const qaGuard = applyPostRefineQaGuard({
       story: merged,
@@ -1051,6 +1074,13 @@ export async function runRefinePass(params: {
       mode: "llm"
     };
   } catch {
+    if (!allowLocalProseExpansion) {
+      return {
+        story: params.story,
+        editedPages: [],
+        mode: "deterministic"
+      };
+    }
     const fallback = cappedPages.map((page) => {
       const original = params.story.pages.find((item) => item.page === page)?.text ?? "";
       return {

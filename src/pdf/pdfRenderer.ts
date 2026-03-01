@@ -26,9 +26,13 @@ export async function renderHtmlToPdf({
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
+    await page.emulateMedia({ media: "print" });
     await page.setContent(html, { waitUntil: "load" });
+    await page.waitForLoadState("networkidle").catch(() => undefined);
     const pdfOptions: Record<string, any> = {
       printBackground: Boolean(printBackground),
+      preferCSSPageSize: true,
+      displayHeaderFooter: false,
       margin: { top: "0mm", right: "0mm", bottom: "0mm", left: "0mm" }
     };
     if (typeof widthMm === "number" && typeof heightMm === "number") {

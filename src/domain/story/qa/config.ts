@@ -2,6 +2,7 @@ export const QA_MAX_PASSES = 2;
 export const QA_MAX_CRITIQUE_CALLS = 2;
 export const QA_MAX_REFINE_CALLS = 1;
 export const QA_MAX_PAGES_TO_REFINE = 6;
+export const QA_MAX_RESCUE_CALLS = 4;
 
 export const QA_CRITIQUE_MODEL = "gpt-4o-mini";
 export const QA_REFINE_MODEL = "gpt-4o-mini";

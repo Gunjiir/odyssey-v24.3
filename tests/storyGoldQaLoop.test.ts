@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { StoryOutput } from "../src/domain/generation/storyOutput.schema.js";
 import type { StoryQaIssue } from "../src/domain/story/qa/validators.js";
 import { sampleGenerationInput } from "./fixtures/generationInput.fixture.js";
-import { localValidateStory } from "../src/domain/story/qa/localValidate.js";
+import { localValidateStory, reportToQaIssues } from "../src/domain/story/qa/localValidate.js";
 import { runLlmCritique } from "../src/domain/story/qa/llmCritique.js";
 import { runRefinePages } from "../src/domain/story/qa/refinePages.js";
 import { applyDeterministicFallbackPatches } from "../src/domain/story/qa/fallbackPatch.js";
-import { enforceStoryEngineV2 } from "../src/domain/generation/storyEngineV2.js";
+import { ageProfile } from "../src/domain/story/ageProfile.js";
+import { countWords, enforceStoryEngineV2 } from "../src/domain/generation/storyEngineV2.js";
 
 function seedStory(): StoryOutput {
   const pages = Array.from({ length: 24 }, (_, idx) => ({
@@ -176,4 +177,107 @@ describe("gold QA loop modules", () => {
         .includes("je suis la pour toi")
     ).toBe(true);
   });
+
+  it("fallback patch repairs under-min density and subtle ending opening", () => {
+    const input = { ...sampleGenerationInput };
+    const story = enforceStoryEngineV2(seedStory(), input);
+    const profile = ageProfile(input.child.age);
+    const stripped = {
+      ...story,
+      pages: story.pages.map((page) => {
+        if (page.page === 5) {
+          return { ...page, text: "Le heros avance et observe." };
+        }
+        if (page.page === 12) {
+          return {
+            ...page,
+            text: page.text
+              .replace(/Au loin, une autre aube laisse encore quelque chose a apprendre\./i, "")
+              .replace(/Another dawn waits quietly, with more room to learn\./i, "")
+              .replace(/\s+/g, " ")
+              .trim()
+          };
+        }
+        return page;
+      })
+    };
+    const patched = applyDeterministicFallbackPatches({
+      story: stripped,
+      generationInput: input,
+      issues: [
+        {
+          page: 5,
+          code: "WORD_UNDER_MIN",
+          message: "too short"
+        },
+        {
+          page: 12,
+          code: "ENDING_SUBTLE_OPENING_MISSING",
+          message: "ending too closed"
+        }
+      ]
+    });
+
+    expect(countWords(patched.story.pages.find((page) => page.page === 5)!.text)).toBeGreaterThanOrEqual(
+      profile.minWordsPerSpread
+    );
+    expect(
+      patched.story.pages
+        .find((page) => page.page === 12)!
+        .text.toLowerCase()
+    ).toContain("une autre aube laisse encore quelque chose a apprendre");
+  });
+
+  it("maps density issues to under/over with the actual page word count", () => {
+    const input = { ...sampleGenerationInput };
+    const story = enforceStoryEngineV2(seedStory(), input);
+    const profile = ageProfile(input.child.age);
+    const custom = {
+      ...story,
+      pages: story.pages.map((page) => {
+        if (page.page === 4) {
+          return { ...page, text: "Texte tres court." };
+        }
+        if (page.page === 5) {
+          return {
+            ...page,
+            text: Array.from({ length: profile.maxWordsPerSpread + 20 }, () => "mot").join(" ") + "."
+          };
+        }
+        return page;
+      })
+    };
+
+    const report = localValidateStory({ story: custom, generationInput: input });
+    const qaIssues = reportToQaIssues(report, { includeWarnings: false });
+
+    expect(qaIssues.find((issue) => issue.page === 4 && issue.code === "WORD_UNDER_MIN")).toBeTruthy();
+    expect(qaIssues.find((issue) => issue.page === 5 && issue.code === "WORD_OVER_MAX")).toBeTruthy();
+    expect(qaIssues.find((issue) => issue.page === 4 && issue.code === "WORD_OVER_MAX")).toBeFalsy();
+  });
+
+  it("does not re-normalize unrelated pages during a word-range patch", () => {
+    const input = { ...sampleGenerationInput };
+    const story = enforceStoryEngineV2(seedStory(), input);
+    const cleanPage4 = story.pages.find((page) => page.page === 4)!.text;
+    const patched = applyDeterministicFallbackPatches({
+      story,
+      generationInput: input,
+      issues: [
+        {
+          page: 12,
+          code: "ENDING_SUBTLE_OPENING_MISSING",
+          message: "ending too closed"
+        }
+      ]
+    });
+
+    expect(patched.story.pages.find((page) => page.page === 4)!.text).toBe(cleanPage4);
+    expect(
+      patched.story.pages
+        .find((page) => page.page === 12)!
+        .text.toLowerCase()
+    ).toContain("une autre aube laisse encore quelque chose a apprendre");
+  });
+
 });

@@ -15,26 +15,32 @@ describe("cover wrap spec", () => {
     expect(workbook.totalHeightMm).toBe(216);
   });
 
-  it("renders wrap html with expected @page size", () => {
+  it("renders premium wrap html with synopsis, spine, and QR", () => {
     const spec = getCoverWrapSpec({ productType: "BOOK_A4", totalPages: 24 });
     const html = renderWrapCoverHtml({
       spec,
       productType: "BOOK_A4",
       storyTitle: "Cap vers la lisiere",
       workbookTitle: "Lisiere - Cahier d'activites",
+      spineTitle: "Cap vers la lisiere",
       childFirstName: "Lina",
       subtitle: "Une odyssee pour Lina",
-      bookBackBlurb: "Lina avance.\nLe cap revient.",
+      bookBackBlurb:
+        "Lina avance au bord d'un passage secret, la lumiere devant elle et le doute juste derriere.\n\nChaque souffle modifie sa facon d'ecouter ce monde plus vaste qu'avant.\n\nUne force nouvelle commence a se dessiner sans tout reveler encore.",
       workbookBackBlurb: "Exercices progressifs.",
-      siteUrl: "odyssey.example",
+      backTagline: "Une lumiere discrete garde le cap.",
+      siteUrl: "www.odyssey.example",
       qrImageDataUrl: "data:image/png;base64,AA==",
       accentColor: "#2E5D44",
       spineColor: "#EFE6D4",
-      copyrightLine: "© ODYSSEY 2026"
+      copyrightLine: "(c) ODYSSEY 2026"
     });
+
     expect(html).toContain(`@page { size: ${spec.totalWidthMm}mm ${spec.totalHeightMm}mm;`);
     expect(html).toContain('class="panel spine"');
+    expect(html).toContain('class="spine-title"');
+    expect(html).toContain('class="subtitle-name"');
+    expect(html).toContain("Synopsis");
     expect(html).toContain("Scannez pour retrouver votre bibliotheque.");
   });
 });
-

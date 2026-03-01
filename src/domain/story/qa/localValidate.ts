@@ -47,6 +47,12 @@ export type LocalValidationIssue = {
   data?: unknown;
 };
 
+type DensityOutOfRangeData = {
+  min: number;
+  max: number;
+  entries?: Array<{ page: number; wordCount?: number; words?: number }>;
+};
+
 export type StoryValidationReport = {
   ok: boolean;
   issues: LocalValidationIssue[];
@@ -105,11 +111,6 @@ function findItalicSpans(text: string): string[] {
   return spans;
 }
 
-function includesAnyPhrase(text: string, phrases: string[]): boolean {
-  const normalized = String(text ?? "").toLowerCase();
-  return phrases.some((phrase) => normalized.includes(String(phrase ?? "").toLowerCase()));
-}
-
 function clampPage(page: number): number {
   return Math.max(1, Math.min(24, Math.trunc(page)));
 }
@@ -149,8 +150,19 @@ export function reportToQaIssues(
     if (issue.severity === "WARN" && !includeWarnings) continue;
     const pages = issue.pages?.length ? issue.pages : [12];
     for (const page of pages.slice(0, 6)) {
+      const densityData =
+        issue.data && typeof issue.data === "object" ? (issue.data as DensityOutOfRangeData) : null;
+      const densityEntry = densityData?.entries?.find((entry) => entry.page === page);
+      const wordCountFromEntry =
+        typeof densityEntry?.wordCount === "number"
+          ? densityEntry.wordCount
+          : typeof densityEntry?.words === "number"
+          ? densityEntry.words
+          : null;
       const wordCount =
-        issue.data && typeof issue.data === "object" && (issue.data as any).wordCount
+        typeof wordCountFromEntry === "number"
+          ? wordCountFromEntry
+          : issue.data && typeof issue.data === "object" && (issue.data as any).wordCount
           ? Number((issue.data as any).wordCount)
           : null;
       if (issue.code === "AGING_DENSITY_OUT_OF_RANGE") {
@@ -160,7 +172,7 @@ export function reportToQaIssues(
             typeof wordCount === "number" &&
             issue.data &&
             typeof issue.data === "object" &&
-            wordCount < Number((issue.data as any).min ?? 0)
+            wordCount < Number((issue.data as DensityOutOfRangeData).min ?? 0)
               ? "WORD_UNDER_MIN"
               : "WORD_OVER_MAX",
           message: issue.message,
@@ -281,7 +293,7 @@ export function localValidateStory(params: {
       severity,
       pages: outOfRangePages.map((entry) => entry.page),
       message: `${outOfRangePages.length} pages are outside age density bounds (${min}-${max} words/page).`,
-      data: { min, max }
+      data: { min, max, entries: outOfRangePages }
     });
   }
 
@@ -474,10 +486,7 @@ export function localValidateStory(params: {
     .filter((page) => page.page >= decisionWindowStart && page.page <= decisionWindowEnd)
     .map((page) => page.text ?? "")
     .join(" ");
-  const decisionAligned = includesAnyPhrase(decisionText, [
-    archetypeProfile.decisionAction,
-    ...archetypeProfile.microActions
-  ]);
+  const decisionAligned = findArchetypeActionMatches(decisionText, archetypeProfile).length > 0;
   if (!archetypeMatches.length || !decisionAligned) {
     issues.push({
       code: "ARCHETYPE_BEHAVIOR_GENERIC",

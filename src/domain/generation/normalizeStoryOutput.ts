@@ -1,133 +1,49 @@
 import type { StoryOutput } from "./storyOutput.schema.js";
 import {
   hasEnglishLeak,
+  hasMetaLeak,
   sanitizeNarrativeText,
   STORY_BADGE_FORBIDDEN_PATTERNS
 } from "../story/sanitize/sanitizePageText.js";
 import { sanitizeStoryTitle } from "../story/title.js";
-
-type Page = StoryOutput["pages"][number];
+import {
+  joinSceneBlocks,
+  splitTextIntoSceneBlocks,
+  withCompatMirrors
+} from "./storyOutput.schema.js";
 
 const ENGLISH_MARKER_PATTERN =
   /\b(the|and|with|from|that|this|there|here|will|would|could|should|are|is|was|were|you|your|our|their|hero|story|scene|step|light|nearby)\b/i;
-const FRENCH_SIGNAL_PATTERN =
-  /[\u00C0-\u017F]|\b(le|la|les|de|des|du|un|une|et|dans|sur|avec|pour|au|aux|que|qui|ne|pas|se|son|sa|ses)\b/i;
-const FALLBACK_FR_SENTENCES = [
-  "L'enfant observe le lieu et choisit son rythme.",
-  "Il avance avec prudence et garde son cap.",
-  "Un detail du decor l'aide a mieux comprendre la suite.",
-  "La scene se ferme sur une action simple et concrete."
-];
 const QA_TEMPLATE_SENTENCE_PATTERNS: RegExp[] = [
   /\bcount three (?:calm )?breaths\b/i,
-  /\bfor avancer\b/i,
-  /\bpour avancer,\s*l'enfant count\b/i,
-  /\bpour avancer,\s*l'enfant\b/i,
-  /\bpour avancer\s+l'enfant\b/i,
-  /\ble geste reste concret:\s*l'enfant choisit avance d'un pas\b/i,
-  /\ble decor repond par un detail utile\b/i,
-  /\bla phrase de refuge revient en memoire,\s*sans effacer la peur\b/i,
-  /\bthe child watches, breathes, then takes one chosen step\b/i
-];
-const BROKEN_PLACEHOLDER_SENTENCE_PATTERNS: RegExp[] = [
-  /"\s*,\s*murmure\s*,/i,
-  /\b(?:Le|La|Les)\s*(?:,|\.)/i,
-  /\b(?:Le|La)\s+(?:scintille|brille|guide|revient|reste)\b/i,
-  /\bdeclencheur revient\s*:/i,
-  /\bse concentre sur le\s*,/i,
-  /\bsur le au loin\b/i,
-  /^\s*[a-zà-ÿ-]+\s+revient comme un repere discret\.\s*$/iu,
-  /^\s*[a-zà-ÿ-]+\s+[a-zà-ÿ-]+\s+[A-ZÀ-Ý][\p{L}'-]+\s+/u,
-  /\breste l[aà],?\s+sans un mot\b/i,
-  /\bdu\s*(?:,|\.)/i,
-  /\bde la\s*(?:,|\.)/i,
-  /\bde l'\s*(?:,|\.)/i,
-  /\bson doudou,\s*,/i,
-  /\bles souvenirs de l'accompagnent\b/i
-];
-const STRUCTURAL_PLACEHOLDER_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
-  { pattern: /\ble\s+heros\b/gi, replacement: "l'enfant" },
-  {
-    pattern: /\bpremiere tentative echoue\b/gi,
-    replacement: "la premiere tentative se complique"
-  },
-  { pattern: /\bacte\s*\d+\b/gi, replacement: " " },
-  { pattern: /\bbeat\b/gi, replacement: " " },
-  { pattern: /{{[^}]*}}/g, replacement: " " }
+  /\boutput json\b/i,
+  /\bbeat_tag\b/i,
+  /\bsceneintent\b/i,
+  /{{[^}]*}}/g
 ];
 
-function normalizeStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => (typeof item === "string" ? item.trim() : String(item ?? "").trim()))
-    .filter(Boolean);
-}
+const TEMPLATE_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/\bdans son imagination,\s*\*([^*]+)\*\s*\.?/gi, "Dans un coin de sa pensee, $1."],
+  [/\bla phrase est revenue:\s*["“]?([^"”]+)["”]?\s*\.\.\./gi, "$1."],
+  [/\ble declencheur revient:\s*([^.!?]+)[.!?]?/gi, "$1 revient doucement."],
+  [/\bun detail discret apparait:\s*([^.!?]+)[.!?]?/gi, "$1 apparait sans bruit."],
+  [/\bau moment utile,\s*l['’]enfant\s+([^.!?]+)[.!?]?/gi, "Au bon moment, l'enfant $1."],
+  [/\bau moment utile,\s*le\s+heros\s+([^.!?]+)[.!?]?/gi, "Au bon moment, l'enfant $1."],
+  [/\ben echo final,\s*([^.!?]+)[.!?]?/gi, "$1."],
+  [/\ben echo,\s*([^.!?]+)[.!?]?/gi, "$1."],
+  [/\bas a final echo,\s*([^.!?]+)[.!?]?/gi, "$1."],
+  [/\bas an echo,\s*([^.!?]+)[.!?]?/gi, "$1."],
+  [/\breste en lisiere de la scene\b/gi, "reste au bord du decor"],
+  [/\bscene\b/gi, "decor"],
+  [/\ble\s+heros\s+utiliser\b/gi, "l'enfant utilise"],
+  [/\ble\s+heros\b/gi, "l'enfant"],
+  [/\*\s*([^*]+?)\s*\*/g, "$1"]
+];
 
 function normalizeString(value: unknown): string {
   if (typeof value === "string") return value;
   if (value === null || value === undefined) return "";
   return String(value);
-}
-
-function isFrenchLocale(locale: string | null | undefined): boolean {
-  return String(locale ?? "fr")
-    .trim()
-    .toLowerCase()
-    .startsWith("fr");
-}
-
-function splitSentences(text: string): string[] {
-  const normalized = String(text ?? "").replace(/\r\n/g, "\n");
-  return normalized
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
-}
-
-function normalizeSentenceKey(sentence: string): string {
-  return String(sentence ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[*"“”«»]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-function stripTemplateAndBrokenSentences(text: string, locale: string): string {
-  const paragraphs = String(text ?? "")
-    .replace(/\r\n/g, "\n")
-    .split(/\n{2,}/)
-    .map((paragraph) => paragraph.trim())
-    .filter(Boolean);
-  const seen = new Set<string>();
-  const cleanedParagraphs = paragraphs
-    .map((paragraph) => {
-      const sentences = splitSentences(paragraph);
-      const kept = sentences.filter((sentence) => {
-        const value = String(sentence ?? "").trim();
-        if (!value) return false;
-        if (QA_TEMPLATE_SENTENCE_PATTERNS.some((pattern) => pattern.test(value))) return false;
-        if (BROKEN_PLACEHOLDER_SENTENCE_PATTERNS.some((pattern) => pattern.test(value))) return false;
-        if (isFrenchLocale(locale) && /\bcount three\b/i.test(value)) return false;
-        const key = normalizeSentenceKey(value);
-        if (!key) return false;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-      return kept.join(" ").trim();
-    })
-    .filter(Boolean);
-  if (cleanedParagraphs.length) return cleanedParagraphs.join("\n\n");
-  const fallbackSentences = splitSentences(String(text ?? "")).filter((sentence) => {
-    const value = String(sentence ?? "").trim();
-    if (!value) return false;
-    if (QA_TEMPLATE_SENTENCE_PATTERNS.some((pattern) => pattern.test(value))) return false;
-    if (BROKEN_PLACEHOLDER_SENTENCE_PATTERNS.some((pattern) => pattern.test(value))) return false;
-    return true;
-  });
-  return fallbackSentences.join(" ").trim();
 }
 
 function stripBadgeWording(text: string): string {
@@ -138,123 +54,115 @@ function stripBadgeWording(text: string): string {
   return next.replace(/\s+/g, " ").trim();
 }
 
-function stripStructuralPlaceholders(text: string): string {
+function stripTemplateArtifacts(text: string): string {
   let next = String(text ?? "");
-  for (const entry of STRUCTURAL_PLACEHOLDER_PATTERNS) {
-    next = next.replace(entry.pattern, entry.replacement);
+  next = next.replace(/\ble\s+heros\b/gi, "l'enfant");
+  next = next.replace(/\bpremiere tentative echoue\b/gi, "la premiere tentative se complique");
+  next = next.replace(/\bacte\s*\d+\b/gi, " ");
+  next = next.replace(/\bbeat\b/gi, " ");
+  for (const [pattern, replacement] of TEMPLATE_REPLACEMENTS) {
+    next = next.replace(pattern, replacement);
+  }
+  next = next.replace(/\s+/g, " ").trim();
+  return next;
+}
+
+function cleanSceneText(rawText: string, locale: string): string {
+  const sanitized = sanitizeNarrativeText(rawText, locale).text;
+  let next = stripBadgeWording(stripTemplateArtifacts(sanitized));
+  for (const pattern of QA_TEMPLATE_SENTENCE_PATTERNS) {
+    next = next.replace(pattern, " ");
   }
   return next.replace(/\s+/g, " ").trim();
 }
 
-function looksFrenchSentence(sentence: string): boolean {
-  const value = String(sentence ?? "").trim();
-  if (!value) return false;
-  if (ENGLISH_MARKER_PATTERN.test(value)) return false;
-  if (FRENCH_SIGNAL_PATTERN.test(value)) return true;
-  return true;
-}
-
-function buildParagraphs(sentences: string[], targetCount: number): string[] {
-  const safeTarget = Math.max(2, Math.min(3, Math.trunc(targetCount || 2)));
-  const queue = [...sentences];
-  let fallbackCursor = 0;
-  while (queue.length < safeTarget) {
-    queue.push(FALLBACK_FR_SENTENCES[fallbackCursor % FALLBACK_FR_SENTENCES.length]);
-    fallbackCursor += 1;
+function ensureParagraphMinimum(blocks: string[]): string[] {
+  if (blocks.length !== 1) return blocks;
+  const text = String(blocks[0] ?? "").trim();
+  const commaParts = text.split(/,\s+/).map((part) => part.trim()).filter(Boolean);
+  if (commaParts.length >= 2) {
+    const midpoint = Math.ceil(commaParts.length / 2);
+    return [
+      `${commaParts.slice(0, midpoint).join(", ").replace(/[.!?]+$/g, "")}.`,
+      `${commaParts.slice(midpoint).join(", ").replace(/^[a-zà-ÿ]/, (m) => m.toUpperCase()).replace(/[.!?]+$/g, "")}.`
+    ];
   }
-
-  const paragraphs: string[] = [];
-  let cursor = 0;
-  for (let index = 0; index < safeTarget; index += 1) {
-    const remainingSentences = queue.length - cursor;
-    const remainingGroups = safeTarget - index;
-    const take = Math.max(1, Math.ceil(remainingSentences / remainingGroups));
-    const chunk = queue.slice(cursor, cursor + take).join(" ").trim();
-    if (chunk) paragraphs.push(chunk);
-    cursor += take;
-  }
-  return paragraphs.slice(0, 3);
-}
-
-function enforcePageParagraphs(rawText: string, locale: string, targetParagraphs?: number): string {
-  const safeTarget = Math.max(2, Math.min(3, Math.trunc(targetParagraphs || 2)));
-  const normalizedRaw = stripTemplateAndBrokenSentences(
-    stripStructuralPlaceholders(String(rawText ?? "").replace(/\r\n/g, "\n").trim()),
-    locale
-  );
-  const explicitParagraphs = normalizedRaw
-    .split(/\n{2,}/)
-    .map((paragraph) => stripTemplateAndBrokenSentences(paragraph, locale))
-    .map((paragraph) => sanitizeNarrativeText(paragraph, locale).text)
-    .map((paragraph) => stripStructuralPlaceholders(paragraph))
-    .map((paragraph) => stripBadgeWording(paragraph))
-    .map((paragraph) => paragraph.trim())
-    .filter(Boolean);
-
-  const shouldKeepExplicit = explicitParagraphs.length === safeTarget;
-
-  let paragraphs = shouldKeepExplicit
-    ? explicitParagraphs
-    : (() => {
-        const sanitized = stripStructuralPlaceholders(
-          stripBadgeWording(
-            stripTemplateAndBrokenSentences(sanitizeNarrativeText(normalizedRaw, locale).text, locale)
-          )
-        );
-        let sentences = splitSentences(sanitized);
-        if (isFrenchLocale(locale)) {
-          sentences = sentences.filter((sentence) => looksFrenchSentence(sentence));
-        }
-        if (!sentences.length) {
-          sentences = [...FALLBACK_FR_SENTENCES];
-        }
-        return buildParagraphs(sentences, safeTarget);
-      })();
-
-  paragraphs = paragraphs
-    .map((paragraph) => stripTemplateAndBrokenSentences(paragraph, locale))
-    .map((paragraph) => stripStructuralPlaceholders(paragraph))
-    .map((paragraph) => stripBadgeWording(paragraph))
-    .map((paragraph) => paragraph.replace(/\s+/g, " ").trim())
-    .filter(Boolean);
-
-  if (isFrenchLocale(locale)) {
-    paragraphs = paragraphs.filter(
-      (paragraph) => !hasEnglishLeak(paragraph, locale) && !ENGLISH_MARKER_PATTERN.test(paragraph)
-    );
-  }
-
-  if (paragraphs.length < 2) {
-    paragraphs = buildParagraphs([...FALLBACK_FR_SENTENCES], 2);
-  }
-  if (paragraphs.length > 3) {
-    paragraphs = paragraphs.slice(0, 3);
-  }
-
-  return paragraphs.join("\n\n");
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length < 8) return blocks;
+  const midpoint = Math.ceil(words.length / 2);
+  const first = words.slice(0, midpoint).join(" ").replace(/[.!?]+$/g, "");
+  const second = words.slice(midpoint).join(" ").replace(/[.!?]+$/g, "");
+  if (!first || !second) return blocks;
+  return [
+    `${first}.`,
+    `${second.replace(/^[a-zà-ÿ]/, (m) => m.toUpperCase())}.`
+  ];
 }
 
 export function normalizeStoryOutput(story: StoryOutput): StoryOutput {
-  const locale = String((story as any)?.locale ?? "fr");
-  const heroAge = Number((story as any)?.hero?.age ?? NaN);
-  const targetParagraphs = Number.isFinite(heroAge) && heroAge <= 6 ? 2 : 3;
-  const pages: Page[] = Array.isArray(story.pages)
-    ? story.pages.map((page) => {
-        const rawText = normalizeString((page as any).text);
-        const normalizedText = enforcePageParagraphs(rawText, locale, targetParagraphs);
-        return {
-          ...page,
-          text: normalizedText || rawText,
-          sceneIntent: normalizeString((page as any).sceneIntent || (page as any).beat_tag),
-          secondaryCharacters: normalizeStringArray((page as any).secondaryCharacters),
-          externalChallenge: normalizeString((page as any).externalChallenge),
-          internalChallenge: normalizeString((page as any).internalChallenge)
-        };
-      })
-    : [];
-  return {
+  const locale = String((story as any)?.locale ?? "fr").toLowerCase();
+  const simMode = String(process.env.ODYSSEY_SIM_MODE ?? "").toLowerCase() === "true";
+  const sourceScenes =
+    Array.isArray((story as any).scenes) && (story as any).scenes.length
+      ? story.scenes
+      : (Array.isArray((story as any).pages) ? story.pages : []).map((page: any) => ({
+          spread: Number(page?.page ?? 0),
+          beat_tag: page?.beat_tag ?? "explore",
+          secondary_echo: page?.secondary_echo ?? null,
+          blocks: splitTextIntoSceneBlocks(String(page?.text ?? ""), Number(page?.page ?? 0) || 1)
+        }));
+  const sourceSummaries =
+    Array.isArray((story as any).scene_summaries) && (story as any).scene_summaries.length
+      ? (story as any).scene_summaries
+      : (Array.isArray((story as any).page_summaries) ? (story as any).page_summaries : []).map((summary: any) => ({
+          spread: Number(summary?.page ?? 0),
+          beat_tag: summary?.beat_tag ?? "explore",
+          short_summary: String(summary?.short_summary ?? "").trim(),
+          must_include:
+            Array.isArray(summary?.must_include) && summary.must_include.length ? summary.must_include : ["HERO"]
+        }));
+
+  const scenes = sourceScenes.map((scene) => {
+    const rawText = joinSceneBlocks(scene.blocks);
+    const cleaned = cleanSceneText(rawText, locale);
+    if (!cleaned) {
+      throw new Error(`FAILED_STORY_NORMALIZATION: scene ${scene.spread} is empty after sanitization`);
+    }
+    if ((hasMetaLeak(cleaned) || hasEnglishLeak(cleaned, locale) || ENGLISH_MARKER_PATTERN.test(cleaned)) && !simMode) {
+      throw new Error(`FAILED_STORY_NORMALIZATION: scene ${scene.spread} contains leakage`);
+    }
+    const blocks = ensureParagraphMinimum(splitTextIntoSceneBlocks(cleaned, scene.spread));
+    if (!blocks.length) {
+      throw new Error(`FAILED_STORY_NORMALIZATION: scene ${scene.spread} has no valid blocks`);
+    }
+    return {
+      ...scene,
+      blocks
+    };
+  });
+  const normalized = withCompatMirrors({
     ...story,
     title: sanitizeStoryTitle(story.title) || normalizeString(story.title) || "Histoire",
-    pages
+    scenes,
+    scene_summaries: sourceSummaries,
+    climax_spreads:
+      Array.isArray((story as any).climax_spreads) && (story as any).climax_spreads.length
+        ? (story as any).climax_spreads
+        : Array.isArray((story as any).climax_pages)
+        ? (story as any).climax_pages
+        : [1]
+  });
+
+  return {
+    ...normalized,
+    pages: normalized.pages.map((page) => ({
+      ...page,
+      sceneIntent: (page as any).sceneIntent ?? page.beat_tag,
+      secondaryCharacters: Array.isArray((page as any).secondaryCharacters)
+        ? (page as any).secondaryCharacters
+        : [],
+      externalChallenge: typeof (page as any).externalChallenge === "string" ? (page as any).externalChallenge : "",
+      internalChallenge: typeof (page as any).internalChallenge === "string" ? (page as any).internalChallenge : ""
+    }))
   };
 }

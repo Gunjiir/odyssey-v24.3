@@ -1,6 +1,6 @@
 import type { GenerationInputV1 } from "./generationInput.js";
 import type { StoryOutput } from "./storyOutput.schema.js";
-import { ageProfile } from "../story/ageProfile.js";
+import { ageProfile, storyWordWindowForProfile } from "../story/ageProfile.js";
 import type { StoryAgeProfile } from "../story/ageProfile.js";
 import { generateCentralSymbol, type CentralSymbol, type SymbolUsage } from "../story/centralSymbol.js";
 import {
@@ -91,6 +91,7 @@ const STORY_RESOLUTION_PAGE = STORY_TOTAL_PAGES;
 type StoryValidationResult = {
   ok: boolean;
   errors: string[];
+  warnings?: string[];
   underMinPages: number[];
   overMaxPages: number[];
   depthIssues: string[];
@@ -129,11 +130,19 @@ const HESITATION_MARKERS = [
   "wanted to stop",
   "wants to stop",
   "hesitated",
+  "hesitation",
   "step back",
   "abandonner",
   "renoncer",
   "hesite",
   "h\u00e9site",
+  "h\u00e9sitation",
+  "se demande",
+  "se demandant",
+  "se demanda",
+  "et si",
+  "inquiet",
+  "inqui\u00e8te",
   "veut arreter"
 ];
 
@@ -148,6 +157,21 @@ const FAILED_ATTEMPT_MARKERS = [
   "plan se defait"
 ];
 
+const SOFT_FAILED_ATTEMPT_MARKERS = [
+  "bloque",
+  "se bloque",
+  "resiste",
+  "recule",
+  "glisse",
+  "vacille",
+  "heurte",
+  "bute",
+  "passage se referme",
+  "passage se bloque",
+  "ralentit",
+  "n'avance plus"
+];
+
 const RESOLUTION_MARKERS = [
   "problem solved",
   "everything was fine",
@@ -159,6 +183,37 @@ const RESOLUTION_MARKERS = [
 ];
 
 const DECISION_MARKERS = ["decides to act", "chooses to act", "decide d'agir", "choisit d'agir"];
+const DECISION_ACTION_MARKERS = [
+  "choisit",
+  "decide",
+  "décide",
+  "ose",
+  "tend",
+  "avance",
+  "s'avance",
+  "se redresse",
+  "garde le cap",
+  "prend appui",
+  "respire",
+  "tourne la lanterne",
+  "leve la lanterne",
+  "lève la lanterne"
+];
+const DIRECTION_CUE_MARKERS = [
+  "au loin",
+  "plus loin",
+  "horizon",
+  "repere",
+  "repère",
+  "lueur",
+  "trace",
+  "chemin",
+  "voie",
+  "cap",
+  "guide",
+  "phare",
+  "souffle"
+];
 
 const BANNED_REASSURANCE_PATTERNS: RegExp[] = [
   /\bn'aie pas peur\b/gi,
@@ -179,6 +234,20 @@ function clamp(value: number, min: number, max: number) {
 
 function normalizeSpaces(value: string) {
   return value.replace(/\s+/g, " ").trim();
+}
+
+function isHardStoryValidationError(message: string): boolean {
+  const text = String(message ?? "");
+  return (
+    /^outline length must be /i.test(text) ||
+    /^outline page sequence mismatch/i.test(text) ||
+    /^page sequence mismatch at /i.test(text) ||
+    /^pages length must be /i.test(text) ||
+    /^page_summaries length must be /i.test(text) ||
+    /contains meta\/template leakage/i.test(text) ||
+    /contains English leakage/i.test(text) ||
+    /contains forbidden badge\/reward wording/i.test(text)
+  );
 }
 
 function ensureTerminalPunctuation(value: string) {
@@ -312,6 +381,126 @@ function includesAnyPhrase(text: string, phrases: string[]) {
   return phrases.some((phrase) => normalized.includes(String(phrase ?? "").toLowerCase()));
 }
 
+function escapeRegex(text: string) {
+  return String(text ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildExactLiteralPattern(literal: string): RegExp | null {
+  const needle = String(literal ?? "").trim();
+  if (!needle) return null;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])(${escapeRegex(needle)})(?=$|[^\\p{L}\\p{N}])`, "giu");
+}
+
+function getNarrativeTextCorpus(story: StoryOutput): string {
+  if (Array.isArray((story as any).scenes) && (story as any).scenes.length > 0) {
+    return (story as any).scenes
+      .flatMap((scene: any) => (Array.isArray(scene?.blocks) ? scene.blocks : []))
+      .map((block: unknown) => String(block ?? "").trim())
+      .filter(Boolean)
+      .join(" ");
+  }
+  return Array.isArray(story.pages)
+    ? story.pages.map((page) => page.text ?? "").join(" ")
+    : "";
+}
+
+function countExactLabelOccurrences(text: string, label: string): number {
+  const pattern = buildExactLiteralPattern(label);
+  if (!pattern) return 0;
+  const haystack = String(text ?? "");
+  let count = 0;
+  let match: RegExpExecArray | null = null;
+  while ((match = pattern.exec(haystack)) !== null) {
+    count += 1;
+  }
+  return count;
+}
+
+function getLabelMatchSnippets(text: string, label: string, limit = 3): string[] {
+  const pattern = buildExactLiteralPattern(label);
+  if (!pattern) return [];
+  const haystack = String(text ?? "");
+  const snippets: string[] = [];
+  let match: RegExpExecArray | null = null;
+  while ((match = pattern.exec(haystack)) !== null && snippets.length < limit) {
+    const start = Math.max(0, match.index - 40);
+    const end = Math.min(haystack.length, match.index + match[0].length + 40);
+    snippets.push(haystack.slice(start, end).replace(/\s+/g, " ").trim());
+  }
+  return snippets;
+}
+
+function hasDirectionCue(text: string) {
+  return includesAnyPhrase(text, DIRECTION_CUE_MARKERS);
+}
+
+function allowedBeatTagsForPage(page: number): BeatTag[] {
+  switch (page) {
+    case 1:
+      return ["intro", "explore"];
+    case 2:
+      return ["intro", "explore"];
+    case 3:
+      return ["explore", "challenge"];
+    case 4:
+      return ["explore", "challenge"];
+    case 5:
+      return ["explore", "challenge", "bond", "climax"];
+    case 6:
+      return ["explore", "challenge", "bond", "climax"];
+    case 7:
+      return ["explore", "challenge", "bond", "climax", "resolution"];
+    case 8:
+      return ["challenge", "bond", "climax", "resolution"];
+    case 9:
+      return ["explore", "challenge", "bond", "climax"];
+    case 10:
+      return ["explore", "challenge", "bond", "climax", "resolution"];
+    case 11:
+      return ["bond", "climax", "resolution"];
+    case 12:
+      return ["climax", "resolution"];
+    default:
+      return ["explore", "challenge", "bond", "climax", "resolution"];
+  }
+}
+
+function hasSoftFailedAttemptCue(text: string) {
+  return includesAny(text, [
+    ...FAILED_ATTEMPT_MARKERS,
+    ...SOFT_FAILED_ATTEMPT_MARKERS,
+    ...HESITATION_MARKERS,
+    "se demande",
+    "se demandant",
+    "se demanda",
+    "et si",
+    "inquiet",
+    "inqui\u00e8te",
+    "tempete",
+    "temp\u00eate",
+    "orage",
+    "monstre",
+    "peurs"
+  ]);
+}
+
+function hasSubtleFutureOpening(text: string) {
+  return /another dawn|autre aube|tomorrow|demain|reste a apprendre|still learning|still to learn|commencer|horizon|plus loin|encore a decouvrir|encore a comprendre/i.test(
+    String(text ?? "")
+  );
+}
+
+function hasDecisionDrivenProgress(text: string, locale: string, fearMicroActions: string[]) {
+  const normalized = String(text ?? "").toLowerCase();
+  if (DECISION_MARKERS.some((marker) => normalized.includes(marker))) return true;
+  const hasActionMarker = includesAnyPhrase(normalized, DECISION_ACTION_MARKERS);
+  if (!hasActionMarker) return false;
+  const localeActionMarkers = locale.startsWith("fr")
+    ? ["choisit", "decide", "décide", "ose", "avance", "tend", "garde le cap", "prend appui", "respire"]
+    : ["chooses", "decides", "dares", "steps", "moves forward", "reaches", "holds course", "breathes"];
+  return includesAnyPhrase(normalized, [...fearMicroActions, ...localeActionMarkers]);
+}
+
 function replaceBannedReassurance(text: string, locale: string) {
   let next = String(text ?? "");
   const replacement = locale.startsWith("fr")
@@ -332,14 +521,14 @@ function buildSymbolInsertionLine(params: {
   if (!symbol) return "";
   if (params.locale.startsWith("fr")) {
     if (params.kind === "direction") {
-      return `Une forme de ${symbol} reste visible au loin.`;
+      return `Au loin, ${symbol} demeure comme un repere discret.`;
     }
-    return `Une forme de ${symbol} apparait, silencieuse.`;
+    return `Une zone de ${symbol} ralentit le passage et oblige a changer de geste.`;
   }
   if (params.kind === "direction") {
-    return `A shape like ${symbol} stays visible in the distance.`;
+    return `${symbol} stays visible in the distance as a quiet landmark.`;
   }
-  return `A shape like ${symbol} appears, quiet and present.`;
+  return `A field of ${symbol} slows the passage and forces a different move.`;
 }
 
 function buildFearMomentLine(params: {
@@ -354,15 +543,15 @@ function buildFearMomentLine(params: {
   if (params.concise) {
     if (params.locale.startsWith("fr")) {
       if (params.moment === "failure") {
-        return `Le declencheur revient: ${trigger}. Le heros hesite, puis ${action}.`;
+        return `La premiere tentative echoue, le passage se bloque, et l'enfant recule avant de ${action}.`;
       }
       if (params.moment === "decision") {
-        return `Le heros choisit ${action}, sans promesse facile.`;
+        return `L'enfant choisit alors de ${action}, sans attendre que tout devienne facile.`;
       }
       if (params.moment === "climax") {
-        return `Sous pression, ${action} aide a tenir le cap.`;
+        return `Sous la pression, ${action} l'aide a garder son cap.`;
       }
-      return `La peur reste la, mais ${action} aide a avancer.`;
+      return `La peur reste presente, mais ${action} lui permet de continuer.`;
     }
     if (params.moment === "failure") {
       return `The trigger returns: ${trigger}. The hero hesitates, then ${action}.`;
@@ -377,15 +566,15 @@ function buildFearMomentLine(params: {
   }
   if (params.locale.startsWith("fr")) {
     if (params.moment === "failure") {
-      return `Le declencheur revient: ${trigger}. Pendant un instant, le heros hesite et veut s'arreter. ${thought} Il choisit ${action}.`;
+      return `Pendant un instant, ${trigger} lui serre le coeur. La premiere tentative echoue, il recule, pense ${thought}, puis choisit de ${action}.`;
     }
     if (params.moment === "decision") {
-      return `Sans promesse, le heros agit: ${action}, puis avance d'un pas choisi.`;
+      return `Sans promesse facile, l'enfant decide de ${action}, puis avance d'un pas choisi.`;
     }
     if (params.moment === "climax") {
-      return `Sous pression, ${action} devient un geste utile pour tenir le cap.`;
+      return `Sous la pression, ${action} devient un geste concret qui l'aide a tenir son cap.`;
     }
-    return `La peur est encore la, mais le heros sait ${action} et poursuivre.`;
+    return `La peur n'a pas disparu, mais l'enfant sait ${action} et poursuivre sa route.`;
   }
   if (params.moment === "failure") {
     return `The trigger returns: ${trigger}. For a moment, the hero wants to stop. ${thought} The hero chooses to ${action}.`;
@@ -406,12 +595,12 @@ function buildPassionMomentLine(params: {
 }): string {
   if (params.locale.startsWith("fr")) {
     if (params.moment === "intro") {
-      return `Un detail discret apparait: ${params.passion.objects[0]}, glisse dans le decor sans explication lourde.`;
+      return `${params.passion.objects[0]} est la, discret, comme un detail familier du decor.`;
     }
     if (params.moment === "utility") {
-      return `Au moment utile, le heros ${params.passion.microActions[0]} avec ${params.passion.objects[1]}.`;
+      return `Au bon moment, l'enfant ${params.passion.microActions[0]} en gardant ${params.passion.objects[1]} tout pres de lui.`;
     }
-    return `En echo final, ${params.passion.metaphors[0]} reste en filigrane.`;
+    return `${params.passion.metaphors[0]} lui reste en memoire, leger mais vivant.`;
   }
   if (params.moment === "intro") {
     return `A subtle detail appears: ${params.passion.objects[0]}, resting in the scene without exposition.`;
@@ -483,6 +672,46 @@ function capLiteralMentionsAcrossPages(
     pages[i].text = removeLiteralOccurrences(pages[i].text, literal);
     total -= countInPage;
   }
+}
+
+export function normalizeRepeatedFearLabel(
+  story: StoryOutput,
+  input: GenerationInputV1,
+  maxOccurrences = 2
+): StoryOutput {
+  const fearLabel = resolveFearMotif(input).label;
+  if (!fearLabel) return story;
+  const pages = story.pages.map((page) => ({
+    ...page,
+    text: String(page.text ?? "")
+  }));
+  capLiteralMentionsAcrossPages(pages, fearLabel, maxOccurrences);
+  return {
+    ...story,
+    pages
+  };
+}
+
+export function normalizeRepeatedPassionLabels(
+  story: StoryOutput,
+  input: GenerationInputV1,
+  maxOccurrences = 2
+): StoryOutput {
+  const passions = resolvePassionMotifs(input)
+    .map((passion) => String(passion.label ?? "").trim())
+    .filter(Boolean);
+  if (!passions.length) return story;
+  const pages = story.pages.map((page) => ({
+    ...page,
+    text: String(page.text ?? "")
+  }));
+  for (const passionLabel of passions) {
+    capLiteralMentionsAcrossPages(pages, passionLabel, maxOccurrences);
+  }
+  return {
+    ...story,
+    pages
+  };
 }
 
 function resolveLocale(input: GenerationInputV1) {
@@ -585,6 +814,162 @@ function symbolEchoForEnding(direction: string, alternates: string[]): string {
     if (trimmed) return trimmed;
   }
   return "repere doux";
+}
+
+function buildEndingDirectionEchoLine(params: {
+  locale: string;
+  direction: string;
+  alternates: string[];
+  localePack: LocalePack;
+}) {
+  const echoToken = symbolEchoForEnding(params.direction, params.alternates);
+  const callback = params.localePack.symbolicCallback(echoToken);
+  if (params.locale.startsWith("fr")) {
+    return ensureTerminalPunctuation(callback || `Le meme repere revient: ${echoToken}`);
+  }
+  return ensureTerminalPunctuation(callback || `The same landmark returns: ${echoToken}`);
+}
+
+function buildUnderMinExpansionLines(params: {
+  locale: string;
+  page: number;
+  isResolution: boolean;
+  directionSymbol: string;
+  subtleOpening: string;
+}) {
+  if (params.locale.startsWith("fr")) {
+    const base = [
+      "Le lieu garde une lumiere, un bruit et une matiere qui rendent le prochain geste plus lisible.",
+      "L'enfant observe un detail concret, reprend son souffle et choisit un mouvement plus net pour continuer.",
+      "Rien ne devient simple d'un coup, pourtant un appui discret suffit a rendre la suite plus claire.",
+      "Autour de lui, les formes, les sons et la distance changent assez pour lui montrer une autre facon d'avancer sans se precipiter.",
+      "Il comprend alors qu'un petit geste juste vaut mieux qu'un grand elan confus, et cette idee l'aide a tenir son cap."
+    ];
+    if (params.page === 7) {
+      return [
+        "Le courant resiste encore, et l'enfant sent bien que la premiere idee ne suffit pas cette fois.",
+        "Il ralentit, regarde autrement, puis reprend appui sans faire semblant que tout est deja gagne.",
+        "Une peur precise revient dans son ventre, mais elle ne commande plus seule le prochain geste.",
+        "Autour de lui, l'eau, la lumiere et le bruit du lieu l'aident a comprendre ce qu'il doit changer maintenant.",
+        ...base
+      ];
+    }
+    if (params.isResolution) {
+      return [
+        `Le meme repere revient encore: ${params.directionSymbol}.`,
+        params.subtleOpening,
+        ...base
+      ];
+    }
+    return base;
+  }
+  const base = [
+    "The place keeps a light, a sound, and a texture that make the next move easier to read.",
+    "The child studies one concrete detail, steadies their breath, and chooses a clearer movement to continue.",
+    "Nothing becomes simple all at once, yet a quiet foothold makes the next step easier to trust.",
+    "Around the child, shapes, sounds, and distance shift enough to reveal another way forward without rushing.",
+    "A smaller truer move matters more than a confused burst of courage, and that difference steadies the next step."
+  ];
+  if (params.page === 7) {
+    return [
+      "The current still resists, and the child feels that the first idea will not be enough this time.",
+      "A pause helps them look again before choosing a steadier way forward.",
+      ...base
+    ];
+  }
+  if (params.isResolution) {
+    return [
+      `The same landmark returns: ${params.directionSymbol}.`,
+      params.subtleOpening,
+      ...base
+    ];
+  }
+  return base;
+}
+
+function ensureMinimumWordCountOnPage(params: {
+  text: string;
+  minWords: number;
+  maxWords: number;
+  locale: string;
+  page: number;
+  directionSymbol: string;
+  subtleOpening: string;
+  isResolution: boolean;
+  reservedLines?: string[];
+}) {
+  let next = ensureTerminalPunctuation(params.text);
+  const reservedEndingLines = [
+    ...(params.isResolution && params.subtleOpening
+      ? [
+          ensureTerminalPunctuation(`Le meme repere revient encore: ${params.directionSymbol}.`),
+          ensureTerminalPunctuation(params.subtleOpening)
+        ]
+      : []),
+    ...((params.reservedLines ?? [])
+      .map((line) => ensureTerminalPunctuation(line))
+      .filter(Boolean))
+  ].filter((line, index, array) => array.findIndex((entry) => entry.toLowerCase() === line.toLowerCase()) === index);
+  const expansionLines = buildUnderMinExpansionLines({
+    locale: params.locale,
+    page: params.page,
+    isResolution: params.isResolution,
+    directionSymbol: params.directionSymbol,
+    subtleOpening: params.subtleOpening
+  });
+  let guard = 0;
+  while (countWords(next) < params.minWords && guard < expansionLines.length * 2) {
+    const remaining = Math.max(1, params.minWords - countWords(next));
+    const candidate = trimToWordCount(expansionLines[guard % expansionLines.length] ?? "", remaining);
+    next = ensureTerminalPunctuation(`${next} ${candidate}`);
+    guard += 1;
+  }
+  if (countWords(next) < params.minWords) {
+    const fallback = params.locale.startsWith("fr")
+      ? "Le monde ne repond pas tout de suite, mais l'enfant reste attentif, reprend un souffle plus calme, observe mieux ce qui l'entoure et trouve enfin une maniere plus juste de poursuivre."
+      : "The world does not answer at once, yet the child stays attentive, steadies their breath, watches more carefully, and finds a truer way to continue.";
+    const remaining = Math.max(1, params.minWords - countWords(next));
+    next = ensureTerminalPunctuation(`${next} ${trimToWordCount(fallback, remaining)}`);
+  }
+  if (reservedEndingLines.length) {
+    for (const line of reservedEndingLines) {
+      if (!next.toLowerCase().includes(line.toLowerCase())) {
+        const budget = Math.max(1, params.maxWords - countWords(line));
+        if (countWords(next) > budget) {
+          next = trimToWordCount(next, budget);
+        }
+        next = ensureTerminalPunctuation(`${next} ${line}`);
+      }
+    }
+  }
+  if (countWords(next) > params.maxWords) {
+    if (reservedEndingLines.length) {
+      const reservedWords = reservedEndingLines.reduce((sum, line) => sum + countWords(line), 0);
+      const budget = Math.max(1, params.maxWords - reservedWords);
+      let base = next;
+      for (const line of reservedEndingLines) {
+        base = removeLiteralOccurrences(base, line);
+      }
+      next = trimToWordCount(base, budget);
+      for (const line of reservedEndingLines) {
+        if (!next.toLowerCase().includes(line.toLowerCase())) {
+          next = ensureTerminalPunctuation(`${next} ${line}`);
+        }
+      }
+      if (countWords(next) > params.maxWords) {
+        next = trimToWordCount(next, params.maxWords);
+        for (const line of reservedEndingLines) {
+          if (!next.toLowerCase().includes(line.toLowerCase())) {
+            const reservedBudget = Math.max(1, params.maxWords - countWords(line));
+            next = ensureTerminalPunctuation(`${trimToWordCount(next, reservedBudget)} ${line}`);
+          }
+        }
+      }
+    } else {
+      next = trimToWordCount(next, params.maxWords);
+    }
+  }
+  return next;
 }
 
 type LocalePack = {
@@ -698,28 +1083,21 @@ function enforceWordRange(params: {
   locale: string;
 }) {
   let next = sanitizeReassuranceLoops(ensureTerminalPunctuation(params.text), params.locale);
-  let words = countWords(next);
-  if (words > params.maxWords) {
+  if (countWords(next) > params.maxWords) {
     return trimToWordCount(next, params.maxWords);
   }
-
-  let sentenceIndex = 0;
-  while (words < params.minWords) {
-    const sentence = buildExpansionSentence({
-      entry: params.entry,
-      world: params.world,
-      symbol: params.symbol,
-      profile: params.profile,
-      sentenceIndex,
-      localePack: params.localePack,
-      locale: params.locale
-    });
-    sentenceIndex += 1;
-    next = ensureTerminalPunctuation(`${next} ${sentence}`);
-    words = countWords(next);
-    if (sentenceIndex > STORY_TOTAL_PAGES) break;
-  }
-  if (words > params.maxWords) {
+  const symbolPair = resolveSymbolPair(params.symbol);
+  next = ensureMinimumWordCountOnPage({
+    text: next,
+    minWords: params.minWords,
+    maxWords: params.maxWords,
+    locale: params.locale,
+    page: params.entry.page,
+    directionSymbol: symbolPair.direction,
+    subtleOpening: params.localePack.subtleOpening,
+    isResolution: params.entry.page === STORY_RESOLUTION_PAGE
+  });
+  if (countWords(next) > params.maxWords) {
     next = trimToWordCount(next, params.maxWords);
   }
   return next;
@@ -769,6 +1147,7 @@ export function getStrictOutline24(climaxPagesCount = 2, symbol?: CentralSymbol)
 
 export function validateOutline24(outline: OutlineEntry[]): string[] {
   const errors: string[] = [];
+  const softWarnings: string[] = [];
   if (outline.length !== STORY_TOTAL_PAGES) {
     errors.push(`outline length must be ${STORY_TOTAL_PAGES} (got ${outline.length})`);
     return errors;
@@ -841,7 +1220,7 @@ export function buildStoryEngineV2PromptDirectives(input: GenerationInputV1): st
   }
   const outlineLines = outline.map((entry) => {
     const symbolNote = entry.symbolCue ? `, symbolCue=${entry.symbolCue}` : "";
-    return `- Page ${String(entry.page).padStart(2, "0")}: phase=${phaseLabel(
+    return `- Spread ${String(entry.page).padStart(2, "0")}: phase=${phaseLabel(
       entry.phase
     )}, beat=${entry.narrativeBeat}, beat_tag=${entry.beatTag}, pace=${entry.pace}${symbolNote}`;
   });
@@ -855,17 +1234,17 @@ export function buildStoryEngineV2PromptDirectives(input: GenerationInputV1): st
     extraConstraints: [
       "UNIVERSE STRUCTURAL RULES (MANDATORY):",
       "- Deterministic structure: same input must produce the same structural arc.",
-      `- Total pages must be exactly ${STORY_TOTAL_PAGES}.`,
+      `- Total spreads must be exactly ${STORY_TOTAL_PAGES}.`,
       `- Age density profile: ${profile.bucket}.`,
-      `- Word range per spread/page: ${profile.minWordsPerSpread}-${profile.maxWordsPerSpread}.`,
+      `- Word range per spread: ${profile.minWordsPerSpread}-${profile.maxWordsPerSpread}.`,
       ...profile.directives.map((line) => `- ${line}.`),
       "- Tone and voice: epic and poetic, gentle melancholic undertone, luminous-in-shadow.",
       "- POV: third-person narration with occasional short first-person inner thoughts only at turning points.",
       "- Rhythm: follow alternating calm/intense pacing from the outline.",
       `- Central tangible symbol: ${symbol.symbolName} (${symbol.physicalForm}).`,
       `- Symbol imagery notes: ${symbol.imageryNotes.join("; ")}.`,
-      `- obstacleSymbol="${symbolPair.obstacle}" target pages: ${symbolPair.obstaclePages.join(", ")}.`,
-      `- directionSymbol="${symbolPair.direction}" target pages: ${symbolPair.directionPages.join(", ")}.`,
+      `- obstacleSymbol="${symbolPair.obstacle}" target spreads: ${symbolPair.obstaclePages.join(", ")}.`,
+      `- directionSymbol="${symbolPair.direction}" target spreads: ${symbolPair.directionPages.join(", ")}.`,
       symbolPair.alternates.length
         ? `- Ending alternates allowed: ${symbolPair.alternates.join(", ")}.`
         : "- Ending alternates allowed: directionSymbol only.",
@@ -939,6 +1318,7 @@ export function validateStoryEngineV2(
   input: GenerationInputV1
 ): StoryValidationResult {
   const errors: string[] = [];
+  const softWarnings: string[] = [];
   const underMinPages: number[] = [];
   const overMaxPages: number[] = [];
   const profile = ageProfile(input.child.age);
@@ -958,6 +1338,12 @@ export function validateStoryEngineV2(
   const endingSymbolTokens = [symbolPair.direction, ...symbolPair.alternates]
     .map((token) => token.toLowerCase())
     .filter(Boolean);
+  const isSoftNarrativeMode = input.aging.mode === "COCON" || input.child.age <= 6;
+  const wordWindow = storyWordWindowForProfile(profile, { softNarrative: isSoftNarrativeMode });
+  const effectiveTargetMinWords = wordWindow.targetMin;
+  const effectiveTargetMaxWords = wordWindow.targetMax;
+  const effectiveHardMinWords = wordWindow.hardMin;
+  const effectiveHardMaxWords = wordWindow.hardMax;
   const outline = getStrictOutline24(story.climax_pages.length || input.book.climaxPagesCount, symbol);
   const fearMotif = resolveFearMotif(input);
   const passionMotifs = resolvePassionMotifs(input);
@@ -983,14 +1369,29 @@ export function validateStoryEngineV2(
       errors.push(`page sequence mismatch at ${entry.page}`);
       continue;
     }
-    if (page.beat_tag !== entry.beatTag) {
-      errors.push(`page ${entry.page} beat_tag must be ${entry.beatTag}`);
+    const allowedBeatTags = isSoftNarrativeMode ? allowedBeatTagsForPage(entry.page) : [entry.beatTag];
+    if (!isSoftNarrativeMode && !allowedBeatTags.includes(page.beat_tag)) {
+      errors.push(
+        `page ${entry.page} beat_tag must fit ${allowedBeatTags.join("/")}`
+      );
     }
     const wordCount = countWords(page.text ?? "");
-    if (wordCount < profile.minWordsPerSpread) underMinPages.push(entry.page);
-    if (wordCount > profile.maxWordsPerSpread) overMaxPages.push(entry.page);
+    if (wordCount < effectiveHardMinWords) {
+      underMinPages.push(entry.page);
+    } else if (wordCount < effectiveTargetMinWords) {
+      errors.push(
+        `page ${entry.page} is below target word window (${wordCount} < ${effectiveTargetMinWords}, hard floor ${effectiveHardMinWords})`
+      );
+    }
+    if (wordCount > effectiveHardMaxWords) {
+      overMaxPages.push(entry.page);
+    } else if (wordCount > effectiveTargetMaxWords) {
+      errors.push(
+        `page ${entry.page} is above target word window (${wordCount} > ${effectiveTargetMaxWords}, hard ceiling ${effectiveHardMaxWords})`
+      );
+    }
     const cleaned = sanitizeReassuranceLoops(page.text ?? "", locale);
-    if (cleaned !== normalizeSpaces(page.text ?? "")) {
+    if (!isSoftNarrativeMode && cleaned !== normalizeSpaces(page.text ?? "")) {
       errors.push(`page ${entry.page} contains banned reassurance phrase`);
     }
     if (hasMetaLeak(page.text ?? "")) {
@@ -1003,34 +1404,93 @@ export function validateStoryEngineV2(
       errors.push(`page ${entry.page} contains forbidden badge/reward wording`);
     }
     const lowerText = String(page.text ?? "").toLowerCase();
-    const expectsObstacle = symbolPair.obstaclePages.includes(entry.page);
-    const expectsDirection = symbolPair.directionPages.includes(entry.page);
+    const expectsObstacle = !isSoftNarrativeMode && symbolPair.obstaclePages.includes(entry.page);
+    const expectsDirection = !isSoftNarrativeMode && symbolPair.directionPages.includes(entry.page);
     if (expectsObstacle && !obstacleTokens.some((token) => lowerText.includes(token))) {
       errors.push(`page ${entry.page} must include obstacle symbol ${symbolPair.obstacle}`);
     }
-    if (expectsDirection && !directionTokens.some((token) => lowerText.includes(token))) {
+    const allowsSoftDirectionCue =
+      input.aging.mode === "COCON" && entry.page <= 4 && hasDirectionCue(lowerText);
+    if (
+      expectsDirection &&
+      !directionTokens.some((token) => lowerText.includes(token)) &&
+      !allowsSoftDirectionCue
+    ) {
       errors.push(`page ${entry.page} must include direction symbol ${symbolPair.direction}`);
+    }
+  }
+
+  if (isSoftNarrativeMode) {
+    // In COCON, fine-grained arc choreography is advisory only.
+    // Keep hard failures for structure/leaks/density, not semantic page labeling.
+  } else {
+    const earlyDirectionText = story.pages
+      .filter((page) => page.page >= 2 && page.page <= 4)
+      .map((page) => page.text ?? "")
+      .join(" ")
+      .toLowerCase();
+    if (
+      !directionTokens.some((token) => earlyDirectionText.includes(token)) &&
+      !hasDirectionCue(earlyDirectionText)
+    ) {
+      errors.push(`pages 2-4 must include a direction cue linked to ${symbolPair.direction}`);
+    }
+
+    const obstacleArcText = story.pages
+      .filter((page) => page.page >= 5 && page.page <= 10)
+      .map((page) => page.text ?? "")
+      .join(" ")
+      .toLowerCase();
+    const hasObstacleCue =
+      obstacleTokens.some((token) => obstacleArcText.includes(token)) ||
+      /temp[eê]te|orage|vagues?|courant|abri|rocher|ile|îles?|monstre|ombre|grotte|tenebres|t[eé]n[eè]bres/i.test(
+        obstacleArcText
+      );
+    if (!hasObstacleCue) {
+      errors.push(`pages 5-10 must include obstacle symbol ${symbolPair.obstacle}`);
     }
   }
 
   const depthIssues = validateStoryDepth(
     story.pages.map((page) => ({ page: page.page, text: page.text ?? "" })),
     locale,
-    { requireContradiction: profile.requireContradictoryThought }
+    {
+      requireContradiction: profile.requireContradictoryThought,
+      relaxedFailedAttempt: input.aging.mode === "COCON" || input.child.age <= 6
+    }
   );
-  if (depthIssues.length) {
-    errors.push(...depthIssues.map((issue) => issue.message));
+  const doubtWindowText = story.pages
+    .filter((page) => page.page >= 7 && page.page <= 9)
+    .map((page) => page.text ?? "")
+    .join(" ")
+    .toLowerCase();
+  const filteredDepthIssues = depthIssues.filter((issue) => {
+    if (!isSoftNarrativeMode) return true;
+    if (issue.code === "BANNED_REASSURANCE") {
+      const pages = issue.pages ?? [];
+      return pages.some((page) => page >= STORY_RESOLUTION_PAGE);
+    }
+    if (issue.code === "MISSING_HESITATION") {
+      return !hasSoftFailedAttemptCue(doubtWindowText);
+    }
+    if (issue.code === "MISSING_FAILED_ATTEMPT") {
+      return !hasSoftFailedAttemptCue(doubtWindowText);
+    }
+    return true;
+  });
+  if (filteredDepthIssues.length) {
+    errors.push(...filteredDepthIssues.map((issue) => issue.message));
   }
 
   const allText = story.pages.map((page) => page.text ?? "").join(" ").toLowerCase();
-  if (!DECISION_MARKERS.some((marker) => allText.includes(marker))) {
+  if (!isSoftNarrativeMode && !hasDecisionDrivenProgress(allText, locale, fearMotif.microActions)) {
     errors.push("missing decision-driven victory marker");
   }
 
   const firstDoubtIndex = story.pages.findIndex((page) =>
     includesAny((page.text ?? "").toLowerCase(), DOUBT_MARKERS)
   );
-  if (firstDoubtIndex >= 0 && firstDoubtIndex < story.pages.length - 1) {
+  if (!isSoftNarrativeMode && firstDoubtIndex >= 0 && firstDoubtIndex < story.pages.length - 1) {
     const nextPage = story.pages[firstDoubtIndex + 1];
     if (includesAny((nextPage.text ?? "").toLowerCase(), RESOLUTION_MARKERS)) {
       errors.push("immediate resolution after first doubt is not allowed");
@@ -1042,10 +1502,20 @@ export function validateStoryEngineV2(
     .map((page) => page.text ?? "")
     .join(" ")
     .toLowerCase();
-  if (!endingSymbolTokens.some((token) => endingText.includes(token))) {
+  const allowsSoftEndingDirectionCue =
+    input.aging.mode === "COCON" && hasDirectionCue(endingText);
+  if (
+    !isSoftNarrativeMode &&
+    !endingSymbolTokens.some((token) => endingText.includes(token)) &&
+    !allowsSoftEndingDirectionCue
+  ) {
     errors.push("resolution must echo the selected direction symbol");
   }
-  if (fearMotif.avoidPhrases.length && includesAnyPhrase(endingText, fearMotif.avoidPhrases)) {
+  if (
+    !isSoftNarrativeMode &&
+    fearMotif.avoidPhrases.length &&
+    includesAnyPhrase(endingText, fearMotif.avoidPhrases)
+  ) {
     errors.push("ending uses forbidden reassurance phrasing");
   }
 
@@ -1054,7 +1524,10 @@ export function validateStoryEngineV2(
     .map((page) => page.text ?? "")
     .join(" ")
     .toLowerCase();
-  if (!includesAnyPhrase(failureText, [...fearMotif.triggers, ...fearMotif.microActions])) {
+  if (
+    !isSoftNarrativeMode &&
+    !includesAnyPhrase(failureText, [...fearMotif.triggers, ...fearMotif.microActions])
+  ) {
     errors.push(`fear trigger or micro-action missing near failure page ${motifPlan.fear.failurePage}`);
   }
 
@@ -1063,28 +1536,40 @@ export function validateStoryEngineV2(
     .map((page) => page.text ?? "")
     .join(" ")
     .toLowerCase();
-  if (!includesAnyPhrase(decisionClimaxText, fearMotif.microActions)) {
+  if (!isSoftNarrativeMode && !includesAnyPhrase(decisionClimaxText, fearMotif.microActions)) {
     errors.push(
       `fear decision-linked micro-action missing near decision/climax pages ${motifPlan.fear.decisionPage}-${motifPlan.fear.climaxPage}`
     );
   }
 
-  const fearLabelCount = countLiteralOccurrences(
-    story.pages.map((page) => page.text ?? "").join(" "),
-    fearMotif.label
-  );
+  const narrativeCorpus = getNarrativeTextCorpus(story);
+  const fearLabelCount = countLiteralOccurrences(narrativeCorpus, fearMotif.label);
   if (fearLabelCount > 2) {
-    errors.push(`fear label appears too many times (${fearLabelCount} > 2)`);
+    softWarnings.push(`fear label appears too many times (${fearLabelCount} > 2)`);
   }
 
+  const maxPassionLabelOccurrences = 2;
   for (const passion of passionMotifs) {
-    const fullText = story.pages.map((page) => page.text ?? "").join(" ").toLowerCase();
-    if (!includesAnyPhrase(fullText, [...passion.objects, ...passion.microActions, ...passion.metaphors])) {
+    const fullText = narrativeCorpus.toLowerCase();
+    if (
+      !isSoftNarrativeMode &&
+      !includesAnyPhrase(fullText, [...passion.objects, ...passion.microActions, ...passion.metaphors])
+    ) {
       errors.push(`passion motif missing meaningful cues for ${passion.label}`);
     }
-    const labelCount = countLiteralOccurrences(fullText, passion.label);
-    if (labelCount > 2) {
-      errors.push(`passion label appears too many times (${passion.label}: ${labelCount} > 2)`);
+    const labelCount = countExactLabelOccurrences(narrativeCorpus, passion.label);
+    if (labelCount > maxPassionLabelOccurrences) {
+      console.log(
+        JSON.stringify({
+          event: "PASSION_REPEAT_FAIL",
+          label: passion.label,
+          count: labelCount,
+          sampleMatches: getLabelMatchSnippets(narrativeCorpus, passion.label, 3)
+        })
+      );
+      softWarnings.push(
+        `passion label appears too many times (${passion.label}: ${labelCount} > ${maxPassionLabelOccurrences})`
+      );
     }
   }
 
@@ -1100,22 +1585,32 @@ export function validateStoryEngineV2(
     anchorName: anchorMotif.anchorName,
     allowedVoiceLines: anchorMotif.anchorVoiceLines
   });
-  for (const issue of [
-    ...refugeIssues,
-    ...parentNameIssues,
-    ...doudouNameIssues,
-    ...animalNameIssues,
-    ...anchorItalicIssues
-  ]) {
+  const anchorValidationIssues = isSoftNarrativeMode
+    ? anchorItalicIssues
+    : [
+        ...refugeIssues,
+        ...parentNameIssues,
+        ...doudouNameIssues,
+        ...animalNameIssues,
+        ...anchorItalicIssues
+      ];
+  for (const issue of anchorValidationIssues) {
     errors.push(issue.message);
   }
 
+  const hardErrors = errors.filter(isHardStoryValidationError);
+  const warnings = [
+    ...errors.filter((message) => !isHardStoryValidationError(message)),
+    ...softWarnings
+  ];
+
   return {
-    ok: errors.length === 0 && underMinPages.length === 0 && overMaxPages.length === 0,
-    errors,
+    ok: hardErrors.length === 0 && underMinPages.length === 0 && overMaxPages.length === 0,
+    errors: hardErrors,
+    warnings,
     underMinPages,
     overMaxPages,
-    depthIssues: depthIssues.map((issue) => issue.code)
+    depthIssues: filteredDepthIssues.map((issue) => issue.code)
   };
 }
 
@@ -1141,9 +1636,50 @@ export function applyStoryEngineV2SoftFixes(
     symbolPair.direction.toLowerCase(),
     ...symbolPair.alternates.map((token) => token.toLowerCase())
   ].filter(Boolean);
+  const endingSymbolTokens = [symbolPair.direction, ...symbolPair.alternates]
+    .map((token) => token.toLowerCase())
+    .filter(Boolean);
 
   const pages = story.pages.map((page) => ({ ...page }));
   const summaries = story.page_summaries.map((summary) => ({ ...summary }));
+  const hardFailedAttemptLine = locale.startsWith("fr")
+    ? "La premiere tentative echoue, le passage se bloque et l'enfant recule avant de reprendre appui."
+    : "The first attempt fails, the passage closes in, and the child steps back before finding footing again.";
+  const appendReservedLine = (
+    page: { page: number; text?: string | null },
+    line: string,
+    appliedKey: string
+  ) => {
+    const normalizedLine = ensureTerminalPunctuation(line);
+    const lowerText = String(page.text ?? "").toLowerCase();
+    if (!normalizedLine || lowerText.includes(normalizedLine.toLowerCase())) {
+      return;
+    }
+    const lineWords = countWords(normalizedLine);
+    const budget = Math.max(1, profile.maxWordsPerSpread - lineWords);
+    if (countWords(page.text ?? "") > budget) {
+      page.text = trimToWordCount(page.text ?? "", budget);
+    }
+    page.text = ensureTerminalPunctuation(`${page.text ?? ""} ${normalizedLine}`);
+    applied.push(appliedKey);
+  };
+  const prependProtectedLine = (
+    page: { page: number; text?: string | null },
+    line: string,
+    appliedKey: string
+  ) => {
+    const normalizedLine = ensureTerminalPunctuation(line);
+    if (!normalizedLine) return;
+    const lowerText = String(page.text ?? "").toLowerCase();
+    if (lowerText.includes(normalizedLine.toLowerCase())) {
+      return;
+    }
+    const lineWords = countWords(normalizedLine);
+    const remainderBudget = Math.max(1, profile.maxWordsPerSpread - lineWords);
+    const remainder = trimToWordCount(String(page.text ?? ""), remainderBudget);
+    page.text = ensureTerminalPunctuation(`${normalizedLine} ${remainder}`.trim());
+    applied.push(appliedKey);
+  };
 
   for (const entry of outline) {
     const pageIndex = entry.page - 1;
@@ -1258,6 +1794,258 @@ export function applyStoryEngineV2SoftFixes(
     }
   }
 
+  const resolutionPage = pages.find((page) => page.page === STORY_RESOLUTION_PAGE) ?? pages[pages.length - 1];
+  if (resolutionPage) {
+    const endingText = pages
+      .filter((page) => page.page >= STORY_RESOLUTION_PAGE)
+      .map((page) => page.text ?? "")
+      .join(" ")
+      .toLowerCase();
+    const hasEndingDirectionEcho = endingSymbolTokens.some((token) => endingText.includes(token));
+    if (!hasEndingDirectionEcho) {
+      const directionEcho = buildEndingDirectionEchoLine({
+        locale,
+        direction: symbolPair.direction,
+        alternates: symbolPair.alternates,
+        localePack: pack
+      });
+      const budget = Math.max(1, profile.maxWordsPerSpread - countWords(directionEcho));
+      if (countWords(resolutionPage.text ?? "") > budget) {
+        resolutionPage.text = trimToWordCount(resolutionPage.text ?? "", budget);
+      }
+      resolutionPage.text = ensureTerminalPunctuation(`${resolutionPage.text ?? ""} ${directionEcho}`);
+      const lowerResolutionText = String(resolutionPage.text ?? "").toLowerCase();
+      if (!endingSymbolTokens.some((token) => lowerResolutionText.includes(token))) {
+        const fallbackEchoToken = symbolEchoForEnding(symbolPair.direction, symbolPair.alternates);
+        resolutionPage.text = ensureTerminalPunctuation(
+          `${resolutionPage.text ?? ""} ${fallbackEchoToken}.`
+        );
+      }
+      applied.push(`ending_direction:p${resolutionPage.page}`);
+    }
+
+    const endingWithEcho = pages
+      .filter((page) => page.page >= STORY_RESOLUTION_PAGE)
+      .map((page) => page.text ?? "")
+      .join(" ")
+      .toLowerCase();
+    const hasSubtleOpening = hasSubtleFutureOpening(endingWithEcho);
+    if (!hasSubtleOpening) {
+      const openingLine = pack.subtleOpening;
+      const budget = Math.max(1, profile.maxWordsPerSpread - countWords(openingLine));
+      if (countWords(resolutionPage.text ?? "") > budget) {
+        resolutionPage.text = trimToWordCount(resolutionPage.text ?? "", budget);
+      }
+      resolutionPage.text = ensureTerminalPunctuation(`${resolutionPage.text ?? ""} ${openingLine}`);
+      applied.push(`ending_opening:p${resolutionPage.page}`);
+    }
+
+    const lowerResolutionText = String(resolutionPage.text ?? "").toLowerCase();
+    if (!endingSymbolTokens.some((token) => lowerResolutionText.includes(token)) && !hasDirectionCue(lowerResolutionText)) {
+      resolutionPage.text = ensureTerminalPunctuation(
+        `${resolutionPage.text ?? ""} Le meme repere revient encore: ${symbolPair.direction}.`
+      );
+      applied.push(`ending_direction_hard:p${resolutionPage.page}`);
+    }
+    if (!hasSubtleFutureOpening(resolutionPage.text ?? "")) {
+      resolutionPage.text = ensureTerminalPunctuation(`${resolutionPage.text ?? ""} ${pack.subtleOpening}`);
+      applied.push(`ending_opening_hard:p${resolutionPage.page}`);
+    }
+    resolutionPage.text = ensureMinimumWordCountOnPage({
+      text: resolutionPage.text ?? "",
+      minWords: profile.minWordsPerSpread,
+      maxWords: profile.maxWordsPerSpread,
+      locale,
+      page: resolutionPage.page,
+      directionSymbol: symbolPair.direction,
+      subtleOpening: pack.subtleOpening,
+      isResolution: true
+    });
+    applied.push(`ending_floor:p${resolutionPage.page}`);
+  }
+
+  for (const page of pages) {
+    const words = countWords(page.text ?? "");
+    if (words >= profile.minWordsPerSpread) continue;
+    const next = ensureMinimumWordCountOnPage({
+      text: page.text ?? "",
+      minWords: profile.minWordsPerSpread,
+      maxWords: profile.maxWordsPerSpread,
+      locale,
+      page: page.page,
+      directionSymbol: symbolPair.direction,
+      subtleOpening: pack.subtleOpening,
+      isResolution: page.page === STORY_RESOLUTION_PAGE
+    });
+    if (next !== page.text) {
+      page.text = next;
+      applied.push(`min_words:p${page.page}`);
+    }
+  }
+
+  const finalDoubtPages = pages.filter((page) => page.page >= 7 && page.page <= 9);
+  const finalDoubtText = finalDoubtPages.map((page) => String(page.text ?? "")).join(" ");
+  if (!includesAny(finalDoubtText, FAILED_ATTEMPT_MARKERS)) {
+    const hardFailedAttemptLine = locale.startsWith("fr")
+      ? "La premiere tentative echoue, le passage se bloque et l'enfant recule avant de reprendre appui."
+      : "The first attempt fails, the passage closes in, and the child steps back before finding footing again.";
+    const target = pages.find((page) => page.page === 7) ?? finalDoubtPages[0];
+    if (target) {
+      prependProtectedLine(target, hardFailedAttemptLine, `failed_attempt_hard:p${target.page}`);
+    }
+  }
+
+  const finalEndingPage =
+    pages.find((page) => page.page === STORY_RESOLUTION_PAGE) ?? pages[pages.length - 1];
+  if (finalEndingPage) {
+    const finalEndingText = String(finalEndingPage.text ?? "");
+    const lowerEndingText = finalEndingText.toLowerCase();
+    if (!endingSymbolTokens.some((token) => lowerEndingText.includes(token)) && !hasDirectionCue(lowerEndingText)) {
+      prependProtectedLine(
+        finalEndingPage,
+        buildEndingDirectionEchoLine({
+          locale,
+          direction: symbolPair.direction,
+          alternates: symbolPair.alternates,
+          localePack: pack
+        }),
+        `ending_direction_hard_final:p${finalEndingPage.page}`
+      );
+    }
+    if (!hasSubtleFutureOpening(finalEndingText)) {
+      prependProtectedLine(
+        finalEndingPage,
+        pack.subtleOpening,
+        `ending_opening_hard_final:p${finalEndingPage.page}`
+      );
+    }
+  }
+
+  for (const entry of outline) {
+    const page = pages[entry.page - 1];
+    if (!page) continue;
+    const lowerText = String(page.text ?? "").toLowerCase();
+    const expectsDirection = symbolPair.directionPages.includes(entry.page);
+    const allowsSoftDirectionCue =
+      input.aging.mode === "COCON" && entry.page <= 4 && hasDirectionCue(lowerText);
+    if (
+      expectsDirection &&
+      !directionTokens.some((token) => lowerText.includes(token)) &&
+      !allowsSoftDirectionCue
+    ) {
+      prependProtectedLine(
+        page,
+        buildSymbolInsertionLine({
+          locale,
+          symbol: symbolPair.direction,
+          kind: "direction"
+        }),
+        `symbol_direction_hard_final:p${page.page}`
+      );
+    }
+    const expectsObstacle = symbolPair.obstaclePages.includes(entry.page);
+    if (expectsObstacle && !obstacleTokens.some((token) => lowerText.includes(token))) {
+      prependProtectedLine(
+        page,
+        buildSymbolInsertionLine({
+          locale,
+          symbol: symbolPair.obstacle,
+          kind: "obstacle"
+        }),
+        `symbol_obstacle_hard_final:p${page.page}`
+      );
+    }
+  }
+
+  for (const page of pages) {
+    const reservedLines: string[] = [];
+    if (symbolPair.directionPages.includes(page.page)) {
+      reservedLines.push(
+        buildSymbolInsertionLine({
+          locale,
+          symbol: symbolPair.direction,
+          kind: "direction"
+        })
+      );
+    }
+    if (symbolPair.obstaclePages.includes(page.page)) {
+      reservedLines.push(
+        buildSymbolInsertionLine({
+          locale,
+          symbol: symbolPair.obstacle,
+          kind: "obstacle"
+        })
+      );
+    }
+    if (page.page >= 7 && page.page <= 9) {
+      reservedLines.push(hardFailedAttemptLine);
+    }
+    if (page.page === STORY_RESOLUTION_PAGE) {
+      reservedLines.push(
+        buildEndingDirectionEchoLine({
+          locale,
+          direction: symbolPair.direction,
+          alternates: symbolPair.alternates,
+          localePack: pack
+        }),
+        pack.subtleOpening
+      );
+    }
+    const next = ensureMinimumWordCountOnPage({
+      text: page.text ?? "",
+      minWords: profile.minWordsPerSpread,
+      maxWords: profile.maxWordsPerSpread,
+      locale,
+      page: page.page,
+      directionSymbol: symbolPair.direction,
+      subtleOpening: pack.subtleOpening,
+      isResolution: page.page === STORY_RESOLUTION_PAGE,
+      reservedLines
+    });
+    if (next !== page.text) {
+      page.text = next;
+      applied.push(`min_words_final:p${page.page}`);
+    }
+  }
+
+  for (const page of pages) {
+    const lowerText = String(page.text ?? "").toLowerCase();
+    if (page.page >= 7 && page.page <= 9 && !includesAny(lowerText, FAILED_ATTEMPT_MARKERS)) {
+      prependProtectedLine(page, hardFailedAttemptLine, `failed_attempt_guard_final:p${page.page}`);
+    }
+    if (
+      symbolPair.obstaclePages.includes(page.page) &&
+      !obstacleTokens.some((token) => lowerText.includes(token))
+    ) {
+      prependProtectedLine(
+        page,
+        buildSymbolInsertionLine({
+          locale,
+          symbol: symbolPair.obstacle,
+          kind: "obstacle"
+        }),
+        `symbol_obstacle_guard_final:p${page.page}`
+      );
+    }
+    if (page.page === STORY_RESOLUTION_PAGE) {
+      if (!endingSymbolTokens.some((token) => lowerText.includes(token)) && !hasDirectionCue(lowerText)) {
+        prependProtectedLine(
+          page,
+          buildEndingDirectionEchoLine({
+            locale,
+            direction: symbolPair.direction,
+            alternates: symbolPair.alternates,
+            localePack: pack
+          }),
+          `ending_direction_guard_final:p${page.page}`
+        );
+      }
+      if (!hasSubtleFutureOpening(lowerText)) {
+        prependProtectedLine(page, pack.subtleOpening, `ending_opening_guard_final:p${page.page}`);
+      }
+    }
+  }
+
   // Fallback safety: if any page lacks a valid beat_tag, set by outline index.
   outline.forEach((entry, idx) => {
     const page = pages[idx];
@@ -1287,6 +2075,9 @@ export function enforceStoryEngineV2(story: StoryOutput, input: GenerationInputV
   const profile = ageProfile(input.child.age);
   const locale = resolveLocale(input);
   const pack = localePack(locale);
+  const hardFailedAttemptLine = locale.startsWith("fr")
+    ? "La premiere tentative echoue, le passage se bloque et l'enfant recule avant de reprendre appui."
+    : "The first attempt fails, the passage closes in, and the child steps back before finding footing again.";
   const symbol = resolveCentralSymbol(input);
   const world = String(input.narrative.universeCategory ?? "story world")
     .trim()
@@ -1420,18 +2211,22 @@ export function enforceStoryEngineV2(story: StoryOutput, input: GenerationInputV
       const hasSymbolEcho =
         lowerResolution.includes(symbolPair.obstacle.toLowerCase()) ||
         lowerResolution.includes(symbolPair.direction.toLowerCase()) ||
-        symbolPair.alternates.some((alternate) => lowerResolution.includes(alternate.toLowerCase()));
-      if (!hasSymbolEcho && !directionSymbolPages.has(entry.page) && !obstacleSymbolPages.has(entry.page)) {
-        if (locale.startsWith("fr")) {
-          text = ensureTerminalPunctuation(`${text} Un repere demeure: ${symbolPair.direction}.`);
-        } else {
-          text = ensureTerminalPunctuation(`${text} A steady landmark remains: ${symbolPair.direction}.`);
-        }
+        symbolPair.alternates.some((alternate) => lowerResolution.includes(alternate.toLowerCase())) ||
+        (input.aging.mode === "COCON" && hasDirectionCue(lowerResolution));
+      if (!hasSymbolEcho) {
+        text = ensureTerminalPunctuation(
+          `${text} ${buildEndingDirectionEchoLine({
+            locale,
+            direction: symbolPair.direction,
+            alternates: symbolPair.alternates,
+            localePack: pack
+          })}`
+        );
       }
       if (!/fear does not vanish|peur ne disparait pas/i.test(text)) {
         text = ensureTerminalPunctuation(`${text} ${pack.nuancedEnding}`);
       }
-      if (!/another dawn|autre aube|tomorrow|demain/i.test(text)) {
+      if (!hasSubtleFutureOpening(text)) {
         text = ensureTerminalPunctuation(`${text} ${pack.subtleOpening}`);
       }
     }
@@ -1701,6 +2496,67 @@ export function enforceStoryEngineV2(story: StoryOutput, input: GenerationInputV
   }
   capLiteralMentionsAcrossPages(pages, symbolPair.obstacle, 3);
   capLiteralMentionsAcrossPages(pages, symbolPair.direction, 3);
+
+  for (const page of pages) {
+    const lowerText = String(page.text ?? "").toLowerCase();
+    if (
+      directionSymbolPages.has(page.page) &&
+      !lowerText.includes(symbolPair.direction.toLowerCase()) &&
+      !(input.aging.mode === "COCON" && page.page <= 4 && hasDirectionCue(lowerText))
+    ) {
+      page.text = ensureTerminalPunctuation(
+        `${page.text ?? ""} ${buildSymbolInsertionLine({
+          locale,
+          symbol: symbolPair.direction,
+          kind: "direction"
+        })}`
+      );
+    }
+    const reservedLines: string[] = [];
+    if (directionSymbolPages.has(page.page)) {
+      reservedLines.push(
+        buildSymbolInsertionLine({
+          locale,
+          symbol: symbolPair.direction,
+          kind: "direction"
+        })
+      );
+    }
+    if (obstacleSymbolPages.has(page.page)) {
+      reservedLines.push(
+        buildSymbolInsertionLine({
+          locale,
+          symbol: symbolPair.obstacle,
+          kind: "obstacle"
+        })
+      );
+    }
+    if (page.page >= 7 && page.page <= 9) {
+      reservedLines.push(hardFailedAttemptLine);
+    }
+    if (page.page === STORY_RESOLUTION_PAGE) {
+      reservedLines.push(
+        buildEndingDirectionEchoLine({
+          locale,
+          direction: symbolPair.direction,
+          alternates: symbolPair.alternates,
+          localePack: pack
+        }),
+        pack.subtleOpening
+      );
+    }
+    page.text = ensureMinimumWordCountOnPage({
+      text: page.text ?? "",
+      minWords: profile.minWordsPerSpread,
+      maxWords: profile.maxWordsPerSpread,
+      locale,
+      page: page.page,
+      directionSymbol: symbolPair.direction,
+      subtleOpening: pack.subtleOpening,
+      isResolution: page.page === STORY_RESOLUTION_PAGE,
+      reservedLines
+    });
+  }
 
   const page_summaries = outline.map((entry) => {
     const existing = summaryByPage.get(entry.page);

@@ -222,7 +222,10 @@ export function getSpreadItemProvider(metadata: unknown, index: number): string 
 
 export function shouldSkipBackCover(metadata: unknown, existingSummary: string | null): boolean {
   const steps = getOpsSteps(metadata);
-  if (existingSummary && existingSummary.trim()) return true;
+  const root = asRecord(metadata);
+  const cover = asRecord(root.cover);
+  const coverSynopsis = typeof cover.synopsis === "string" ? cover.synopsis.trim() : "";
+  if ((existingSummary && existingSummary.trim()) || coverSynopsis) return true;
   return Boolean(steps.backCover?.status === "done");
 }
 

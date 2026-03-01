@@ -9,6 +9,13 @@ export type StoryAgeProfile = {
   requireContradictoryThought: boolean;
 };
 
+export type StoryWordWindow = {
+  targetMin: number;
+  targetMax: number;
+  hardMin: number;
+  hardMax: number;
+};
+
 function toSafeInt(value: number, fallback: number) {
   return Number.isFinite(value) ? Math.trunc(value) : fallback;
 }
@@ -76,5 +83,24 @@ export function ageProfile(age: number): StoryAgeProfile {
     allowInternalMonologue: true,
     allowDialogue: true,
     requireContradictoryThought: true
+  };
+}
+
+export function storyWordWindowForProfile(
+  profile: StoryAgeProfile,
+  options?: { softNarrative?: boolean }
+): StoryWordWindow {
+  const softNarrative = options?.softNarrative === true;
+  const lowerSlack =
+    profile.bucket === "AGE_3_5" ? 35 : profile.bucket === "AGE_10_11" ? 40 : 35;
+  const upperSlack =
+    profile.bucket === "AGE_3_5" ? 45 : profile.bucket === "AGE_10_11" ? 55 : 45;
+  const softBonus = softNarrative ? 10 : 0;
+
+  return {
+    targetMin: profile.minWordsPerSpread,
+    targetMax: profile.maxWordsPerSpread,
+    hardMin: Math.max(60, profile.minWordsPerSpread - lowerSlack - softBonus),
+    hardMax: profile.maxWordsPerSpread + upperSlack + softBonus
   };
 }

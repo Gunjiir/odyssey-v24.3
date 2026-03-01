@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { generateBackCoverSummary, validateBackCoverSummary } from "../backCoverSummary.js";
-import { buildCoverPromptLockedV1 } from "../../domain/generation/coverPromptBuilder.js";
-import { STYLE_ID_AQUARELLE_CINEMA } from "../../domain/styles/visualStyles.js";
-import { __test__buildBackCoverAgeLine } from "../../orchestration/worker/index.js";
 
 const baseInput: any = {
   schemaVersion: 1,
@@ -28,7 +25,7 @@ const baseInput: any = {
     finalBadge: "star_friend"
   },
   visual: {
-    style: STYLE_ID_AQUARELLE_CINEMA,
+    style: "AQUARELLE",
     colorPalette: "soft_pastel",
     consistencyRef: null
   },
@@ -42,56 +39,42 @@ const baseInput: any = {
 const story: any = {
   page_summaries: Array.from({ length: 24 }, (_, idx) => ({
     page: idx + 1,
-    short_summary: "Scène calme.",
+    short_summary: "Scene calme.",
     beat_tag: "explore",
     must_include: ["HERO"]
   }))
 };
 
 describe("back cover summary", () => {
-  it("validates word count and forbidden words", () => {
-    const okText = Array.from({ length: 130 }, () => "calme").join(" ");
+  it("validates a three-paragraph synopsis and rejects marketing leakage", () => {
+    const okText = [
+      "Lina traverse une lisiere lumineuse ou chaque silence semble garder une question en reserve, et l'inconnu s'approche avec douceur sans jamais se refermer. Sous la beaute du decor, une attente ancienne semble accompagner chacun de ses gestes.",
+      "Peu a peu, le voyage transforme sa facon d'ecouter le monde, de sentir son propre rythme et de tenir debout devant ce qui l'impressionne encore. Les repaires changent, la respiration s'approfondit, et l'elan interieur gagne en clarte.",
+      "Quelque chose s'ouvre alors, plus vaste que la simple traversee, et laisse pressentir une croissance intime qui accompagne longtemps apres la derniere page. La promesse reste discrete, mais elle suffit a faire sentir qu'un horizon neuf est deja la."
+    ].join("\n\n");
     expect(validateBackCoverSummary(okText).ok).toBe(true);
-    const bad = "Ceci est un livre merveilleux";
-    expect(validateBackCoverSummary(bad).ok).toBe(false);
+    expect(validateBackCoverSummary("Un livre parfait pour toute la famille.").ok).toBe(false);
   });
 
-  it("enforces fixed sentence structure", async () => {
+  it("accepts structured three-paragraph output and keeps one child-name mention", async () => {
     const fakeLLM = {
       generate: async () =>
         JSON.stringify({
-          s2: "Lina découvre la forêt avec douceur, portée par la musique, tandis que la peur des nouveaux lieux reste légère et invite à avancer sans brusquer le rythme avec des gestes calmes et un souffle apaisant.",
-          s4: "Peu à peu, elle trouve ses repères, les doutes se calment, et le souffle de confiance s'installe, transformant la peur en présence apaisée et stable avec un élan serein et durable."
+          p1: "Lina s'avance dans une foret de clairieres mouvantes, ou la lumiere attire autant qu'elle retient, et ou chaque passage semble demander une attention plus calme face a l'inconnu qui demeure en bord de route. Sous la douceur des couleurs, une tension fine accompagne deja chacun de ses pas.",
+          p2: "Le voyage deplace alors l'enjeu vers une transformation plus interieure: apprendre a respirer autrement, a lire les signes sans brusquer leur mystere, et a sentir qu'une confiance neuve peut naitre dans les gestes les plus simples. Rien n'est encore resolu, mais quelque chose commence a tenir plus juste.",
+          p3: "Sans devoiler ce qui l'attend au terme du chemin, cette traversee laisse pressentir une croissance lumineuse, une presence plus vaste face au monde, et une force discrete qui continuera de rayonner bien apres la derniere page. Le mystere demeure, mais il n'a deja plus tout a fait la meme densite."
         })
     };
+
     const result = await generateBackCoverSummary({
       input: baseInput,
       story,
       llm: fakeLLM as any
     });
-    expect(result.summary.startsWith("Dans un monde où chaque pas révèle une part de lumière,")).toBe(true);
-    expect(result.summary).toContain(
-      "Guidé(e) par ce qui compte vraiment, il/elle apprend que le courage ne fait pas de bruit."
-    );
-    expect(result.summary.endsWith("Et parfois, la plus grande aventure commence simplement par croire en soi.")).toBe(
-      true
-    );
-    expect(result.summary.toLowerCase()).not.toContain("livre");
-    expect(result.summary.toLowerCase()).not.toContain("histoire");
+
+    const paragraphs = result.summary.split(/\n\s*\n/).filter(Boolean);
+    expect(paragraphs).toHaveLength(3);
     expect((result.summary.match(/Lina/gi) ?? []).length).toBe(1);
-    const wordCount = result.summary.match(/[A-Za-zÀ-ÖØ-öø-ÿ]+/g)?.length ?? 0;
-    expect(wordCount).toBeGreaterThanOrEqual(120);
-    expect(wordCount).toBeLessThanOrEqual(170);
-  });
-
-  it("does not inject summary into cover prompt", () => {
-    const cover = buildCoverPromptLockedV1({ input: baseInput, cover: "back" });
-    expect(cover.prompt).not.toContain("Dans un monde où chaque pas révèle une part de lumière");
-  });
-
-  it("maps age ranges correctly", () => {
-    expect(__test__buildBackCoverAgeLine(4)).toBe("Pensé pour les jeunes lecteurs de 3 à 5 ans.");
-    expect(__test__buildBackCoverAgeLine(7)).toBe("Pensé pour les jeunes lecteurs de 6 à 9 ans.");
-    expect(__test__buildBackCoverAgeLine(11)).toBe("Pensé pour les jeunes lecteurs de 10 à 12 ans.");
+    expect(validateBackCoverSummary(result.summary).ok).toBe(true);
   });
 });

@@ -327,6 +327,20 @@ export function findArchetypeActionMatches(text: string, profile: ArchetypeBehav
     profile.decisionAction,
     profile.climaxAction
   ];
+  if (profile.family === "EXPLORER") {
+    candidates.push(
+      "avance",
+      "avance plus loin",
+      "fait un pas en avant",
+      "fait un pas de plus",
+      "se rapproche",
+      "remonte le courant",
+      "nage contre le courant",
+      "nagent contre le courant",
+      "continue plus loin",
+      "poursuit sa route"
+    );
+  }
   const matches: string[] = [];
   for (const candidate of candidates) {
     const token = normalizeCue(candidate);

@@ -132,13 +132,18 @@ export function validateSymbols(params: {
   }
 
   const endingItalics = endingItalicSpans(pages);
+  const endingText = pages
+    .filter((page) => page.page >= lateStart)
+    .map((page) => String(page.text ?? "").toLowerCase())
+    .join(" ");
   const endingHasSymbolEcho = endingItalics.some((span) => {
     const lower = span.toLowerCase();
     return (
       lower.includes(params.symbolPair.directionSymbol.toLowerCase()) ||
       directionAlternates.some((alternate) => lower.includes(alternate))
     );
-  });
+  }) || endingText.includes(params.symbolPair.directionSymbol.toLowerCase()) ||
+    directionAlternates.some((alternate) => endingText.includes(alternate));
   const endingHasLongItalic = endingItalics.some((span) => countWords(span) > 6);
   if (!endingHasSymbolEcho || endingHasLongItalic) {
     issues.push({

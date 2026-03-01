@@ -1,8 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { sampleGenerationInput } from "./fixtures/generationInput.fixture.js";
 import { resolveCoverStoryMeta } from "../src/services/coverStoryMeta.js";
 import { validateStoryTitle } from "../src/domain/story/title.js";
 import type { StoryOutput } from "../src/domain/generation/storyOutput.schema.js";
+
+const sampleGenerationInput: any = {
+  child: { name: "Lina" },
+  aging: { mode: "ACTION" },
+  narrative: {
+    universeCategory: "FOREST",
+    archetype: "tiny_explorer"
+  },
+  passions: {
+    p1: "music",
+    p2: "nature"
+  },
+  fear: {
+    toSolve: "darkness"
+  },
+  languages: {
+    primary: "fr"
+  }
+};
 
 function buildStory(title: string): StoryOutput {
   const pages = Array.from({ length: 24 }, (_, idx) => ({
@@ -49,9 +67,8 @@ describe("cover story meta", () => {
     expect(validateStoryTitle(meta.storyTitle, "fr").ok).toBe(true);
     expect(meta.storyTitle.length).toBeLessThanOrEqual(60);
     expect(meta.workbookTitle).toContain("Cahier d'activites");
-    expect(meta.bookBackBlurb.split(/\n/).filter(Boolean).length).toBeLessThanOrEqual(5);
+    expect(meta.bookBackBlurb.split(/\n\s*\n/).filter(Boolean)).toHaveLength(3);
     expect(meta.bookBackBlurb).toContain("Lina");
     expect(meta.workbookBackBlurb.split(/\n/).filter(Boolean).length).toBeLessThanOrEqual(5);
   });
 });
-

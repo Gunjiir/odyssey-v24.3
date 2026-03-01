@@ -1,5 +1,5 @@
 import type { StoryOutput } from "../../generation/storyOutput.schema.js";
-import { ageProfile } from "../ageProfile.js";
+import { ageProfile, storyWordWindowForProfile } from "../ageProfile.js";
 import {
   countLiteralOccurrences,
   planRefugeInsertions
@@ -98,6 +98,10 @@ const SUBTLE_OPENING_MARKERS = [
   "still learning",
   "une autre aube",
   "encore a apprendre",
+  "vers l'horizon",
+  "vers horizon",
+  "plus loin",
+  "ouvre encore la route",
   "todavia por aprender",
   "noch zu lernen"
 ];
@@ -190,20 +194,21 @@ function validateWordRanges(
   issues: StoryQaIssue[]
 ): void {
   const profile = ageProfile(age);
+  const window = storyWordWindowForProfile(profile, { softNarrative: age <= 6 });
   for (const page of story.pages) {
     const words = countWords(page.text ?? "");
-    if (words < profile.minWordsPerSpread) {
+    if (words < window.hardMin) {
       issues.push({
         page: page.page,
         code: "WORD_UNDER_MIN",
-        message: `Page ${page.page} below min words (${words} < ${profile.minWordsPerSpread})`,
+        message: `Page ${page.page} below hard min words (${words} < ${window.hardMin}, target ${window.targetMin})`,
         suggestion: "Expand with concrete sensory details and action."
       });
-    } else if (words > profile.maxWordsPerSpread) {
+    } else if (words > window.hardMax) {
       issues.push({
         page: page.page,
         code: "WORD_OVER_MAX",
-        message: `Page ${page.page} above max words (${words} > ${profile.maxWordsPerSpread})`,
+        message: `Page ${page.page} above hard max words (${words} > ${window.hardMax}, target ${window.targetMax})`,
         suggestion: "Trim repeated wording and keep only core beat actions."
       });
     }

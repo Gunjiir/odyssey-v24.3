@@ -1,6 +1,7 @@
 import type { GenerationInputV1 } from "../domain/generation/generationInput.js";
 import {
   generateStory,
+  type StoryLlmCallEvent,
   getStoryGenerationDebug,
   type StoryGenerationDebugSnapshot
 } from "../domain/generation/flowA_story.js";
@@ -13,6 +14,7 @@ import { buildVariationPack, type VariationPack } from "../domain/variation/vari
 import { computeRepetitionScore } from "../domain/story/repetitionCheck.js";
 import { enforceStoryEngineV2 } from "../domain/generation/storyEngineV2.js";
 import { buildFallbackStoryTitle } from "../domain/story/title.js";
+import { withCompatMirrors } from "../domain/generation/storyOutput.schema.js";
 
 type TextGenResult = {
   story: StoryOutput;
@@ -24,6 +26,11 @@ type TextGenResult = {
   };
 };
 
+type TextGenerationHooks = {
+  onLlmCallEvent?: (event: StoryLlmCallEvent) => Promise<void> | void;
+  traceContext?: { orderId?: string; runId?: string };
+};
+
 function isTransientError(err: unknown) {
   const msg = String((err as any)?.message ?? "").toLowerCase();
   return (
@@ -31,8 +38,15 @@ function isTransientError(err: unknown) {
     msg.includes("temporar") ||
     msg.includes("rate limit") ||
     msg.includes("overloaded") ||
-    msg.includes("connect")
+    msg.includes("connect") ||
+    msg.includes("fetch failed") ||
+    msg.includes("network")
   );
+}
+
+function isProviderTransportError(err: unknown) {
+  const msg = String((err as any)?.message ?? "").toLowerCase();
+  return msg.includes("fetch failed") || msg.includes("network") || msg.includes("econnreset");
 }
 
 function getModelName() {
@@ -69,13 +83,24 @@ function isInvalidJsonError(err: any): boolean {
   );
 }
 
-function buildFallbackStory(input: GenerationInputV1): StoryOutput {
-  const total = input.book.totalPages;
-  const climaxCount = input.book.climaxPagesCount;
-  const climaxStart = Math.max(2, Math.min(15, total - climaxCount + 1));
-  const climaxPages = Array.from({ length: climaxCount }, (_, i) =>
-    Math.min(total, climaxStart + i)
+function isHardFailureWithoutFallback(err: unknown): boolean {
+  const code = String((err as any)?.code ?? "");
+  const message = String((err as any)?.message ?? "");
+  return (
+    code === "INTERNAL_SHAPE_ERROR" ||
+    code === "STORY_ENGINE_V2_INVALID" ||
+    code === "STORY_ENGINE_V2_RETRY_BUDGET" ||
+    code === "FAILED_QUALITY" ||
+    message.includes("INTERNAL_SHAPE_ERROR") ||
+    message.includes("STORY_ENGINE_V2_INVALID") ||
+    message.includes("STORY_ENGINE_V2_RETRY_BUDGET") ||
+    message === "FAILED_QUALITY"
   );
+}
+
+function buildFallbackStory(input: GenerationInputV1): StoryOutput {
+  const totalSpreads = 12;
+  const climaxSpreads = [10, 11];
   const finalBadge = input.symbolism.finalBadge ?? "CALME";
   const locale = String(input.languages.primary ?? "fr").toLowerCase();
   const isFrench = locale.startsWith("fr");
@@ -86,51 +111,81 @@ function buildFallbackStory(input: GenerationInputV1): StoryOutput {
     ? `Ce livre appartient a ${input.child.name}.`
     : `This book belongs to ${input.child.name}.`;
 
-  function beatTagForPage(pageNumber: number) {
-    if (pageNumber <= 4) return "intro";
-    if (pageNumber <= 10) return "explore";
-    if (pageNumber < climaxStart) return "challenge";
-    if (climaxPages.includes(pageNumber)) return "climax";
+  function beatTagForSpread(
+    spread: number
+  ): "intro" | "explore" | "challenge" | "bond" | "climax" | "resolution" {
+    if (spread === 1) return "intro";
+    if (spread <= 4) return "explore";
+    if (spread <= 7) return "challenge";
+    if (spread === 8 || spread === 9) return "bond";
+    if (climaxSpreads.includes(spread)) return "climax";
     return "resolution";
   }
 
-  const pages = Array.from({ length: total }, (_, idx) => {
-    const pageNumber = idx + 1;
-    let text = isFrench
-      ? `${input.child.name} observe autour de lui, respire lentement, puis avance d'un pas choisi.`
-      : `${input.child.name} watches carefully, breathes slowly, then takes one chosen step.`;
-    if (pageNumber === 1) {
-      text = dedicationText;
-    } else if (pageNumber === total) {
-      text = isFrench
-        ? `Le parcours se termine dans le calme, sans effacer l'incertitude.\n${closingLine}`
-        : `The journey settles into calm, without erasing uncertainty.\n${closingLine}`;
-    }
+  const scenes = Array.from({ length: totalSpreads }, (_, idx) => {
+    const spread = idx + 1;
+    const blocks =
+      spread === 1
+        ? [
+            dedicationText,
+            isFrench
+              ? `${input.child.name} observe autour de lui et sent que quelque chose appelle plus loin.`
+              : `${input.child.name} watches carefully and senses that something calls farther ahead.`,
+            isFrench
+              ? "Un detail du decor change le rythme du premier pas."
+              : "A detail in the scene changes the rhythm of the first step.",
+            isFrench
+              ? "Le voyage peut commencer sans tout expliquer."
+              : "The journey can begin without explaining everything."
+          ]
+        : spread === 12
+        ? [
+            isFrench
+              ? "Le parcours se termine dans le calme, sans effacer l'incertitude."
+              : "The journey settles into calm, without erasing uncertainty.",
+            isFrench
+              ? "L'enfant garde ce qu'il a appris dans un geste tres simple."
+              : "The child keeps what was learned in one simple gesture.",
+            closingLine
+          ]
+        : [
+            isFrench
+              ? `${input.child.name} observe le lieu, respire lentement, puis avance d'un pas choisi.`
+              : `${input.child.name} watches carefully, breathes slowly, then takes one chosen step.`,
+            isFrench
+              ? "Le decor oppose une resistance concrete, mais reste lisible."
+              : "The setting offers a concrete resistance, yet remains readable.",
+            isFrench
+              ? "Une decision courte relance aussitot le mouvement."
+              : "A short decision restarts the movement at once."
+          ];
     return {
-      page: pageNumber,
-      text,
+      spread,
+      blocks,
       secondary_echo: null,
-      beat_tag: beatTagForPage(pageNumber)
+      beat_tag: beatTagForSpread(spread)
     };
   });
-  const page_summaries = Array.from({ length: total }, (_, idx) => {
-    const pageNumber = idx + 1;
+  const scene_summaries = Array.from({ length: totalSpreads }, (_, idx) => {
+    const spread = idx + 1;
+    const must_include: Array<"FINAL_BADGE" | "HERO"> =
+      spread === totalSpreads ? ["FINAL_BADGE"] : ["HERO"];
     return {
-      page: pageNumber,
-      beat_tag: beatTagForPage(pageNumber),
+      spread,
+      beat_tag: beatTagForSpread(spread),
       short_summary:
-        pageNumber === 1
+        spread === 1
           ? isFrench
             ? "Dedicace."
             : "Dedication."
           : isFrench
           ? "Progression narrative."
           : "Narrative progression.",
-      must_include: pageNumber === total ? ["FINAL_BADGE"] : ["HERO"]
+      must_include
     };
   });
-  return {
-    type: "STORY_JSON",
+  return withCompatMirrors({
+    type: "STORY_JSON_V3",
     title: buildFallbackStoryTitle(input),
     age_mode: input.aging.mode,
     universe_category: input.narrative.universeCategory ?? "FOREST",
@@ -144,22 +199,22 @@ function buildFallbackStory(input: GenerationInputV1): StoryOutput {
       magic_symbol: input.symbolism.magicSymbol ?? "ETOILE"
     },
     book: {
-      total_pages: total,
-      climax_pages_count: climaxCount,
+      total_spreads: totalSpreads,
+      physical_pages: input.book.totalPages,
       pegi_level: input.safety.pegiLevel
     },
-    pages,
-    climax_pages: climaxPages,
+    scenes,
+    climax_spreads: climaxSpreads,
     final_badge: finalBadge,
     closing_mantra:
       input.anchors.parent.phraseRefuge ?? (isFrench ? "Un pas, puis un autre." : "One step, then another."),
-    page_summaries,
+    scene_summaries,
     safety: {
       content_filter_strict: input.safety.contentFilterStrict,
       hallucination_guard: input.safety.hallucinationGuard,
       notes: "fallback"
     }
-  } as StoryOutput;
+  });
 }
 export async function generateStoryWithFallback(
   input: GenerationInputV1,
@@ -170,7 +225,8 @@ export async function generateStoryWithFallback(
     variationSeed?: string;
     variationPack?: VariationPack;
     seasonId?: string | null;
-  }
+  },
+  hooks?: TextGenerationHooks
 ): Promise<TextGenResult> {
   const model = getModelName();
   const promptVersion = getActiveStoryPromptVersion();
@@ -200,7 +256,9 @@ export async function generateStoryWithFallback(
             continuityBlock,
             seedSource,
             variationSeed: seedBase,
-            variationPack
+            variationPack,
+            traceContext: hooks?.traceContext,
+            onLlmCallEvent: hooks?.onLlmCallEvent
           });
       if (!generator) {
         const repetitionScore = computeRepetitionScore(
@@ -221,7 +279,9 @@ export async function generateStoryWithFallback(
             continuityBlock,
             seedSource,
             variationSeed: seedBase,
-            variationPack
+            variationPack,
+            traceContext: hooks?.traceContext,
+            onLlmCallEvent: hooks?.onLlmCallEvent
           });
         }
       }
@@ -243,6 +303,9 @@ export async function generateStoryWithFallback(
       };
     } catch (err) {
       const durationMs = Date.now() - startedAt;
+      if (isHardFailureWithoutFallback(err)) {
+        throw err;
+      }
       if (
         String((err as any)?.message ?? "").includes("LLM_REFUSAL") ||
         (err as any)?.code === "LLM_REFUSAL"
@@ -263,6 +326,9 @@ export async function generateStoryWithFallback(
       lastLlmDebug = getStoryGenerationDebug(err);
       if (!isTransientError(err) || attempt >= maxTransientRetries) break;
     }
+  }
+  if (isProviderTransportError(lastError)) {
+    throw lastError;
   }
   const story = buildFallbackStory(input);
   const enforcedFallback = enforceStoryEngineV2(story, input);

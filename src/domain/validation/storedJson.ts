@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { type GenerationInputV1 } from "../generation/generationInput.js";
 import { validateGenerationInput } from "../generation/validateGenerationInput.js";
-import { createStoryOutputSchema, type StoryOutput } from "../generation/storyOutput.schema.js";
+import {
+  compactV3StoryForStorage,
+  createStoryOutputSchema,
+  storyOutputV3Schema,
+  stripCompatMirrorsFromV3Candidate,
+  type StoryOutput
+} from "../generation/storyOutput.schema.js";
 import {
   createImagePromptsOutputSchema,
   type ImagePromptsOutput
@@ -193,43 +199,19 @@ export function assertStoryOutputForInput(
   data: unknown,
   input: GenerationInputV1
 ): StoryOutput {
-  const expectedTotalPages = input.book.totalPages;
-  const expectedClimaxCount = input.book.climaxPagesCount;
-  const expectedClimaxStart = Math.max(1, expectedTotalPages - expectedClimaxCount + 1);
-  const expectedClimaxPages = Array.from({ length: expectedClimaxCount }, (_, i) => expectedClimaxStart + i);
-  const source =
-    data && typeof data === "object" && !Array.isArray(data)
-      ? normalizePhysicalPageStoryToSpreadStory(
-          data as Record<string, unknown>,
-          expectedTotalPages,
-          expectedClimaxPages
-        )
-      : data;
+  const schema = createStoryOutputSchema({
+    totalSpreads: 12,
+    physicalPages: input.book.totalPages,
+    climaxSpreadsCount: Math.max(1, Math.min(2, Math.round(input.book.climaxPagesCount / 2)))
+  });
 
-  const candidate =
-    source && typeof source === "object"
-      ? ({
-          ...(source as Record<string, unknown>),
-          book:
-            (source as any).book && typeof (source as any).book === "object"
-              ? {
-                  ...(source as any).book,
-                  total_pages: expectedTotalPages,
-                  climax_pages_count: expectedClimaxCount
-                }
-              : (source as any).book,
-          climax_pages:
-            Array.isArray((source as any).climax_pages) &&
-            (source as any).climax_pages.length === expectedClimaxCount
-              ? (source as any).climax_pages
-              : expectedClimaxPages
-        } as Record<string, unknown>)
-      : source;
-
-  return createStoryOutputSchema({
-    totalPages: input.book.totalPages,
-    climaxPagesCount: input.book.climaxPagesCount
-  }).parse(candidate);
+  try {
+    return schema.parse(
+      compactV3StoryForStorage(storyOutputV3Schema.parse(stripCompatMirrorsFromV3Candidate(data)))
+    );
+  } catch {
+    return schema.parse(data);
+  }
 }
 
 export function assertImagePromptsForInput(

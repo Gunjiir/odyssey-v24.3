@@ -3,7 +3,7 @@ import { normalizeStoryOutput } from "../generation/normalizeStoryOutput.js";
 import { assertStoryOutputForInput } from "../validation/storedJson.js";
 
 type OrderLikeStorySource = {
-  storyJson: unknown;
+  storyJson?: unknown;
   generationPromptJson?: unknown;
   metadata?: unknown;
 };
@@ -68,7 +68,8 @@ export type PdfStructuralViolation = {
 export type ResolvedPdfStoryFinal = {
   story: ReturnType<typeof normalizeStoryOutput>;
   storyPages: Array<{ page: number; text: string }>;
-  sourceField: "storyJson";
+  storyScenes: Array<{ spread: number; blocks: string[] }>;
+  sourceField: "metadata.finalStoryJson";
   sourceKeys: string[];
   metaVersion: string | null;
   page1Preview: string;
@@ -78,16 +79,29 @@ export function resolvePdfStoryFinalFromOrder(params: {
   orderLike: OrderLikeStorySource;
   generationInput: GenerationInputV1;
 }): ResolvedPdfStoryFinal {
+  const metadata = asRecord(params.orderLike.metadata);
+  const finalStorySource = metadata.finalStoryJson;
+  if (!finalStorySource) {
+    const err = new Error("FINAL_STORY_JSON_MISSING");
+    (err as any).code = "FINAL_STORY_JSON_MISSING";
+    throw err;
+  }
   const story = normalizeStoryOutput(
-    assertStoryOutputForInput(params.orderLike.storyJson, params.generationInput)
+    assertStoryOutputForInput(finalStorySource, params.generationInput)
   );
+  const storyScenes = Array.isArray((story as any).scenes)
+    ? (story as any).scenes.map((scene: any) => ({
+        spread: Number(scene.spread),
+        blocks: Array.isArray(scene.blocks) ? scene.blocks.map((block: unknown) => String(block ?? "")) : []
+      }))
+    : [];
   const storyPages = Array.isArray(story.pages)
     ? story.pages.map((page) => ({
         page: Number(page.page),
         text: typeof page.text === "string" ? page.text : ""
       }))
     : [];
-  const source = params.orderLike.storyJson;
+  const source = finalStorySource;
   const sourceKeys =
     source && typeof source === "object" && !Array.isArray(source)
       ? Object.keys(source as Record<string, unknown>).sort()
@@ -97,7 +111,8 @@ export function resolvePdfStoryFinalFromOrder(params: {
   return {
     story,
     storyPages,
-    sourceField: "storyJson",
+    storyScenes,
+    sourceField: "metadata.finalStoryJson",
     sourceKeys,
     metaVersion: readMetaVersion(params.orderLike),
     page1Preview: compactPreview(firstPageText)

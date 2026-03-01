@@ -5,7 +5,7 @@ import type { StoryOutput } from "../domain/generation/storyOutput.schema.js";
 import { assertNoForbiddenTerms } from "../domain/safety/promptSanitizer.js";
 import { buildStagePrompt } from "../lib/prompting/stagePrompt.js";
 
-export const BACK_COVER_SUMMARY_PROMPT_VERSION = "v3" as const;
+export const BACK_COVER_SUMMARY_PROMPT_VERSION = "v4" as const;
 
 const FORBIDDEN_WORDS = [
   "book",
@@ -19,14 +19,26 @@ const FORBIDDEN_WORDS = [
   "commande",
   "abonnement",
   "unique",
-  "meilleur"
+  "meilleur",
+  "morale",
+  "moral"
 ];
 
-const FIXED_SENTENCE_1 = "Dans un monde où chaque pas révèle une part de lumière,";
-const FIXED_SENTENCE_3 =
-  "Guidé(e) par ce qui compte vraiment, il/elle apprend que le courage ne fait pas de bruit.";
-const FIXED_SENTENCE_5 =
-  "Et parfois, la plus grande aventure commence simplement par croire en soi.";
+const SPOILER_PATTERNS = [
+  /\bd(?:e|é)nouement\b/i,
+  /\bclimax\b/i,
+  /\br(?:e|é)solution\b/i,
+  /\b(?:tout|finally)\s+(?:rentre|revient|goes)\s+(?:dans|back)/i,
+  /\bfin heureuse\b/i,
+  /\b(?:happy|bonne)\s+ending\b/i
+];
+
+const MARKETING_PATTERNS = [
+  /\bchef-d'oeuvre\b/i,
+  /\binoubliable\b/i,
+  /\b(?:a ne pas manquer|must-read)\b/i,
+  /\bparfait pour\b/i
+];
 
 function countWords(text: string): number {
   const tokens = text.match(/[A-Za-zÀ-ÖØ-öø-ÿ]+/g);
@@ -51,67 +63,70 @@ function countNameOccurrences(text: string, name: string): number {
 
 function containsForbidden(text: string): boolean {
   const lowered = text.toLowerCase();
-  return FORBIDDEN_WORDS.some((w) => lowered.includes(w));
+  return FORBIDDEN_WORDS.some((word) => lowered.includes(word));
 }
 
-function normalizeSentence(text: string): string {
-  const trimmed = text.replace(/\s+/g, " ").trim();
-  if (!trimmed) return trimmed;
-  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+function containsDisallowedPatterns(text: string): boolean {
+  return [...SPOILER_PATTERNS, ...MARKETING_PATTERNS].some((pattern) => pattern.test(text));
 }
 
-function ensureWordCount(text: string, min: number, max: number): string {
-  const words: string[] = text.match(/[A-Za-zÀ-ÖØ-öø-ÿ]+/g) ?? [];
-  if (words.length < min) {
-    const fillers = [
-      "avec",
-      "des",
-      "gestes",
-      "simples",
-      "et",
-      "paisibles",
-      "dans",
-      "un",
-      "élan",
-      "doux",
-      "et",
-      "sincère"
-    ];
-    let idx = 0;
-    while (words.length < min) {
-      words.push(fillers[idx % fillers.length]);
-      idx += 1;
-    }
-    return normalizeSentence(words.join(" "));
-  }
-  if (words.length > max) {
-    return normalizeSentence(words.slice(0, max).join(" "));
-  }
-  return normalizeSentence(text);
+function normalizeParagraph(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .trim();
 }
 
-function validateDynamicSentence(text: string): { ok: true } | { ok: false; reason: string } {
-  const clean = text.replace(/\s+/g, " ").trim();
-  const wordCount = countWords(clean);
-  if (wordCount < 25 || wordCount > 40) {
-    return { ok: false, reason: `dynamic_word_count_${wordCount}` };
+function splitParagraphs(text: string): string[] {
+  const normalized = String(text ?? "")
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!normalized) return [];
+  return normalized
+    .split(/\n\s*\n/g)
+    .map((paragraph) => normalizeParagraph(paragraph))
+    .filter(Boolean);
+}
+
+function groupSentencesIntoParagraphs(text: string): string[] {
+  const sentences = String(text ?? "")
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => normalizeParagraph(sentence))
+    .filter(Boolean);
+  if (sentences.length < 6) return [];
+  const chunkSize = Math.ceil(sentences.length / 3);
+  const paragraphs: string[] = [];
+  for (let index = 0; index < sentences.length; index += chunkSize) {
+    paragraphs.push(sentences.slice(index, index + chunkSize).join(" "));
   }
-  if (containsForbidden(clean)) {
-    return { ok: false, reason: "dynamic_contains_forbidden" };
-  }
-  return { ok: true };
+  return paragraphs.slice(0, 3);
 }
 
 export function validateBackCoverSummary(
   text: string
 ): { ok: true; wordCount: number } | { ok: false; reason: string } {
-  const clean = text.replace(/\s+/g, " ").trim();
+  const paragraphs = splitParagraphs(text);
+  if (paragraphs.length !== 3) {
+    return { ok: false, reason: `paragraph_count_${paragraphs.length}` };
+  }
+  const clean = paragraphs.join(" ");
   const wordCount = countWords(clean);
-  if (wordCount < 120 || wordCount > 170) {
+  if (wordCount < 120 || wordCount > 180) {
     return { ok: false, reason: `word_count_${wordCount}` };
   }
   if (containsForbidden(clean)) {
     return { ok: false, reason: "contains_forbidden" };
+  }
+  if (containsDisallowedPatterns(clean)) {
+    return { ok: false, reason: "contains_disallowed_pattern" };
+  }
+  for (const paragraph of paragraphs) {
+    const paragraphWords = countWords(paragraph);
+    if (paragraphWords < 25 || paragraphWords > 75) {
+      return { ok: false, reason: `paragraph_word_count_${paragraphWords}` };
+    }
   }
   return { ok: true, wordCount };
 }
@@ -119,72 +134,68 @@ export function validateBackCoverSummary(
 function buildBackBlurbPrompt(input: GenerationInputV1, story: StoryOutput): string {
   const lang = input.languages.primary ?? "fr";
   const childName = input.child.name;
-  const fear = input.fear.toSolve ?? "a gentle fear";
-  const badge = input.symbolism.finalBadge ?? "CALME";
-  const summaries = story.page_summaries?.map((p) => `${p.page}: ${p.short_summary}`).join("\n");
+  const fear = input.fear.toSolve ?? "unknown";
+  const universe = input.narrative.universeCategory ?? "FOREST";
+  const archetype = input.narrative.archetype ?? "traveler";
+  const summaries = story.page_summaries?.map((page) => `${page.page}: ${page.short_summary}`).join("\n");
 
   return buildStagePrompt("backCover", {
     locale: lang,
-    universeCategory: input.narrative.universeCategory ?? "FOREST",
-    stagePayloadJson: JSON.stringify({ childName, fear, badge }),
+    universeCategory: universe,
+    stagePayloadJson: JSON.stringify({ childName, fear, archetype }),
     stageIssuesJson: JSON.stringify({ summaries }),
-    outputSchemaText: "{\"s2\":\"...\",\"s4\":\"...\"}",
-    extraConstraints: ['No mention of "book", "story", "livre", "histoire".', "No emojis.", "No uppercase emphasis."]
+    outputSchemaText: '{"p1":"...","p2":"...","p3":"..."}',
+    extraConstraints: [
+      "Write in French only.",
+      "Return strict JSON only.",
+      "Three paragraphs exactly, 120 to 180 words total.",
+      "Mention the child name exactly once in paragraph 1 only.",
+      "No spoiler of the climax or resolution.",
+      "No marketing phrase, no moral, no mention of book/story/livre/histoire."
+    ]
   }).prompt;
 }
 
-function buildSummary(s2: string, s4: string): string {
-  const sentence2 = normalizeSentence(s2);
-  const sentence4 = normalizeSentence(s4);
-  return [
-    FIXED_SENTENCE_1,
-    sentence2,
-    FIXED_SENTENCE_3,
-    sentence4,
-    FIXED_SENTENCE_5
-  ].join(" ");
-}
-
-function parseDynamicSentences(raw: string): { s2: string; s4: string } | null {
+function parseDynamicParagraphs(raw: string): [string, string, string] | null {
   try {
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.s2 === "string" && typeof parsed.s4 === "string") {
-      return { s2: parsed.s2, s4: parsed.s4 };
+    if (
+      parsed &&
+      typeof parsed.p1 === "string" &&
+      typeof parsed.p2 === "string" &&
+      typeof parsed.p3 === "string"
+    ) {
+      return [parsed.p1, parsed.p2, parsed.p3];
     }
   } catch {
-    // Fall through to heuristic parsing.
+    // fall through
   }
-  const sentences = raw
-    .replace(/\r/g, "")
-    .split(/\n+/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (sentences.length >= 2) {
-    return { s2: sentences[0], s4: sentences[1] };
+  const paragraphs = splitParagraphs(raw);
+  if (paragraphs.length === 3) {
+    return [paragraphs[0], paragraphs[1], paragraphs[2]];
   }
-  const byPunct = raw.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
-  if (byPunct.length >= 2) {
-    return { s2: byPunct[0], s4: byPunct[1] };
+  const grouped = groupSentencesIntoParagraphs(raw);
+  if (grouped.length === 3) {
+    return [grouped[0], grouped[1], grouped[2]];
   }
   return null;
 }
 
-function fallbackDynamicSentences(input: GenerationInputV1): { s2: string; s4: string } {
-  const child = input.child.name;
-  const universe = input.narrative.universeCategory ?? "monde";
-  const passion = input.passions.p1 ?? input.passions.p2 ?? "curiosité";
-  const fear = input.fear.toSolve ?? "l'inconnu";
-  const s2 = ensureWordCount(
-    `${child} découvre ${universe} avec une passion pour ${passion}, tandis que ${fear} revient doucement, comme un souffle timide qui invite à avancer sans se presser.`,
-    40,
-    40
-  );
-  const s4 = ensureWordCount(
-    `Peu à peu, l'élan grandit, les repères se clarifient, et le chemin se ferme sur une présence apaisée qui transforme la peur en confiance tranquille et durable.`,
-    40,
-    40
-  );
-  return { s2, s4 };
+function buildSummary(paragraphs: [string, string, string]): string {
+  return paragraphs.map((paragraph) => normalizeParagraph(paragraph)).join("\n\n");
+}
+
+function buildFallbackParagraphs(input: GenerationInputV1): [string, string, string] {
+  const child = input.child.name.trim() || "L'enfant";
+  const universe = String(input.narrative.universeCategory ?? "un horizon lointain").toLowerCase();
+  const fear = String(input.fear.toSolve ?? "l'inconnu").replace(/_/g, " ");
+  const passion = String(input.passions.p1 ?? input.passions.p2 ?? "sa curiosite").replace(/_/g, " ");
+  const archetype = String(input.narrative.archetype ?? "voyageur").replace(/_/g, " ");
+  return [
+    `${child} s'avance dans un ${universe} ou la beaute semble toujours cacher une profondeur de plus. Rien n'y est brutal, mais la tension demeure sensible: ${fear} accompagne l'air, les gestes, les silences, et transforme chaque seuil en promesse fragile, comme si le monde attendait qu'un regard plus confiant ose enfin s'y tenir.`,
+    `Peu a peu, le voyage deplace l'enjeu. Il ne s'agit plus seulement de franchir des etapes, mais d'apprendre a respirer dans l'inattendu, a lire ce qui palpite sous les apparences, a laisser ${passion} devenir une force calme. Dans cette lumiere changeante, la posture de ${archetype} prend une tonalite plus intime, plus juste, plus profonde.`,
+    `De page en page, quelque chose s'ouvre sans jamais tout se livrer. Une assurance neuve apparait, moins spectaculaire qu'essentielle, et laisse pressentir une croissance durable, un elan interieur capable d'accompagner longtemps apres la lecture. Le mystere reste intact, mais il n'a plus tout a fait la meme forme.`
+  ];
 }
 
 export async function generateBackCoverSummary(params: {
@@ -209,29 +220,22 @@ export async function generateBackCoverSummary(params: {
     let raw: string;
     try {
       raw = await llm.generate({ system: "You are ODYSSEY_ENGINE.", user: prompt });
-    } catch (err) {
-      lastLlmError = err;
+    } catch (error) {
+      lastLlmError = error;
       continue;
     }
-    const parsed = parseDynamicSentences(raw.trim());
+    const parsed = parseDynamicParagraphs(raw.trim());
     if (!parsed) continue;
-    const s2 = normalizeSentence(parsed.s2);
-    const s4 = normalizeSentence(parsed.s4);
-    const v2 = validateDynamicSentence(s2);
-    const v4 = validateDynamicSentence(s4);
-    if (!v2.ok || !v4.ok) continue;
-    if (countNameOccurrences(s2, params.input.child.name) !== 1) continue;
-    if (countNameOccurrences(s4, params.input.child.name) !== 0) continue;
-    const summary = buildSummary(s2, s4);
+    const summary = buildSummary(parsed);
     const validation = validateBackCoverSummary(summary);
-    if (!validation.ok) {
-      continue;
-    }
-    if (countNameOccurrences(summary, params.input.child.name) !== 1) {
-      continue;
-    }
+    if (!validation.ok) continue;
+    if (countNameOccurrences(summary, params.input.child.name) !== 1) continue;
+    if (countNameOccurrences(parsed[0], params.input.child.name) !== 1) continue;
+    if (countNameOccurrences(parsed[1], params.input.child.name) !== 0) continue;
+    if (countNameOccurrences(parsed[2], params.input.child.name) !== 0) continue;
     return { summary, prompt, promptVersion: BACK_COVER_SUMMARY_PROMPT_VERSION };
   }
+
   if (lastLlmError) {
     console.warn(
       JSON.stringify({
@@ -241,21 +245,6 @@ export async function generateBackCoverSummary(params: {
     );
   }
 
-  const fallback = fallbackDynamicSentences(params.input);
-  let summary = buildSummary(fallback.s2, fallback.s4);
-  if (countNameOccurrences(summary, params.input.child.name) !== 1) {
-    const safeName = params.input.child.name.trim();
-    const s2 = ensureWordCount(
-      `${safeName} avance dans ${params.input.narrative.universeCategory ?? "un monde"} avec une passion douce, tandis qu'une peur discrète se présente sans bruit, laissant place à des gestes simples et un souffle apaisant.`,
-      40,
-      40
-    );
-    const s4 = ensureWordCount(
-      `Peu à peu, la clarté revient, les repères se posent, et l'élan trouve son calme, transformant l'inquiétude en confiance posée, stable et chaleureuse.`,
-      40,
-      40
-    );
-    summary = buildSummary(s2, s4);
-  }
-  return { summary, prompt, promptVersion: BACK_COVER_SUMMARY_PROMPT_VERSION };
+  const fallback = buildSummary(buildFallbackParagraphs(params.input));
+  return { summary: fallback, prompt, promptVersion: BACK_COVER_SUMMARY_PROMPT_VERSION };
 }

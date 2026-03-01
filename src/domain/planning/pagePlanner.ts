@@ -1,4 +1,4 @@
-import type { StoryJson } from "../generation/storySchema.js";
+import type { StoryOutput } from "../generation/storyOutput.schema.js";
 import type { GenerationContext } from "../types/generationContext.js";
 import type { LightMood, PageCamera, PagePlan } from "../types/pagePlan.js";
 
@@ -112,8 +112,8 @@ function shouldIncludeCompanionOnPage(params: {
   return params.pageNumber % 3 === 0;
 }
 
-export function planPagesFromStory(story: StoryJson, ctx: GenerationContext): PagePlan[] {
-  const totalPages = story.book.total_pages;
+export function planPagesFromStory(story: StoryOutput, ctx: GenerationContext): PagePlan[] {
+  const totalPages = story.pages.length;
   const summariesByPage = new Map(
     story.page_summaries.map((summary) => [summary.page, summary])
   );
@@ -182,4 +182,3 @@ export function planPagesFromStory(story: StoryJson, ctx: GenerationContext): Pa
 
   return plans;
 }
-
