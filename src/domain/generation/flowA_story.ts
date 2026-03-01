@@ -166,13 +166,89 @@ export type StoryWarningItem = {
     | "write_1_4"
     | "write_5_8"
     | "write_9_12"
-    | "density_repair"
     | "boundary_repair"
     | "final_validation";
   code: string;
   message: string;
   spread?: number;
 };
+
+export function buildNarrativeCalibrationBlockForStage(
+  stage: "plan" | "write" | "boundary_repair"
+): string {
+  if (stage === "plan") return "";
+  return [
+    "AGING PRIORITY RULES (MANDATORY)",
+    "",
+    "Use CHILD_AGE and AGE_MODE to determine language density.",
+    "",
+    "Age bands:",
+    "- 3-5: simple syntax, short sentences, concrete gestures, fewer metaphors.",
+    "- 6-9: richer sensory cues, varied rhythm, one short dialogue possible.",
+    "- 10-12: more nuance, subtext, quieter emotional complexity.",
+    "",
+    "AGE_MODE mapping:",
+    "- COCON: soft pacing, safety through action (never reassurance slogans).",
+    "- ACTION: brisk rhythm, physical micro-actions.",
+    "- HEROIQUE: slightly elevated diction, gentle melancholic undertone.",
+    "",
+    "Never output age labels in prose.",
+    "",
+    "NARRATIVE DEPTH PROTOCOL (MANDATORY)",
+    "",
+    "Show emotions through gestures and sensations.",
+    "Never label emotions directly.",
+    "",
+    "Each spread must include:",
+    "- 1 physical sensation (light, temperature, texture, sound)",
+    "- 1 concrete gesture (advance, hesitate, touch, breathe, look)",
+    "",
+    "Each spread must shift something:",
+    "- perception",
+    "- posture",
+    "- decision",
+    "- relationship",
+    "",
+    "Avoid:",
+    "- moral lessons",
+    "- cartoon drama",
+    "- loud heroic declarations",
+    "- \"je suis un heros\"",
+    "- \"nous avons gagne\"",
+    "- \"tout ira bien\"",
+    "",
+    "Conflict progression:",
+    "- hesitation",
+    "- micro-failure",
+    "- recalibration",
+    "- conscious choice",
+    "",
+    "Ending:",
+    "- calm",
+    "- slightly elevated",
+    "- no applause",
+    "- growth suggested, not declared",
+    "",
+    "ODYSSEY TONAL CALIBRATION (SLIGHTLY EPIC)",
+    "",
+    "Tone = gently epic, interior before exterior.",
+    "",
+    "Epic feeling emerges from:",
+    "- small gesture vs vast environment",
+    "- weight of choice",
+    "- quiet resilience",
+    "- symbolic light as guidance (never explosion)",
+    "",
+    "Climax must be tense but contained.",
+    "Victory is stable, not loud.",
+    "",
+    "Final spread:",
+    "- slower rhythm",
+    "- expanded horizon",
+    "- trace of vulnerability",
+    "- no medal, no reward speech"
+  ].join("\n");
+}
 
 function truncateDebugText(value: string | null | undefined, maxChars: number): string | null {
   if (typeof value !== "string") return null;
@@ -2166,6 +2242,7 @@ export async function generateStory(params: {
       | "WRITE_9_12_OK"
       | "DENSITY_REPAIR_OK"
       | "BOUNDARY_REPAIR_OK"
+      | "BOUNDARY_REPAIR_SKIPPED"
       | "LOCAL_STORAGE_STABILIZE_OK"
       | "LOCAL_STORAGE_RETRY_OK",
     extra: Record<string, unknown> = {}
@@ -2521,6 +2598,12 @@ export async function generateStory(params: {
         )
       );
     }
+    const canDeferToBoundaryRepair =
+      (stage === "write_1_4" || stage === "write_5_8" || stage === "write_9_12") &&
+      isBoundaryRepairSpread(spread);
+    if (wordCount < target.min && !canDeferToBoundaryRepair) {
+      throw new Error(`FAILED_QUALITY: spread ${spread} under target min ${target.min} after local cleanup`);
+    }
     if (wordCount < target.min || wordCount > target.max) {
       warnings.push(
         buildWarning(
@@ -2650,6 +2733,7 @@ export async function generateStory(params: {
       "Do not keep the cast limited to HERO plus the default companion/pet for all 12 spreads.",
       "Include at least one encounter before spread 4, one during spreads 5-8, and one after spread 8.",
       "Encounters can be helper figures, guardians, creatures, rivals, witnesses, or families, but they must create a visible interaction or decision on the spread.",
+      "When you plan an encounter, name the role concretely inside short_summary, for example ferry keeper, guardian crab, lighthouse family, rival pirate, or witness dolphin.",
       "Target ranges:",
       targetRanges,
       "JSON shape:",
@@ -2676,6 +2760,7 @@ export async function generateStory(params: {
       .sort((left, right) => left.spread - right.spread);
     return [
       basePrompt.user,
+      buildNarrativeCalibrationBlockForStage("write"),
       `### ${stageLabel} ###`,
       "Return strict JSON only.",
       "Write only the requested spreads.",
@@ -2694,6 +2779,7 @@ export async function generateStory(params: {
       "Do not add any extra spreads.",
       "Keep the plan's encounter cadence alive on the page: do not collapse the cast into only the hero plus the default companion.",
       "When a spread introduces a helper, creature, guide, rival, or witness, show that encounter physically on-page and let it change the situation.",
+      "If the plan summary names a helper, guardian, family, creature, rival, or witness, keep that exact encounter readable in the final scene blocks and in image_directives.subject.",
       "Each image directive must stay visual and deterministic: subject, setting, visible_action, visible_emotion, required_props, continuity, composition, lighting, palette_words, avoid.",
       "Use shown emotion and physical action only. No abstract prose.",
       "Previous validated scenes for continuity:",
@@ -2725,6 +2811,7 @@ export async function generateStory(params: {
       }));
     return [
       basePrompt.user,
+      buildNarrativeCalibrationBlockForStage("boundary_repair"),
       "### boundary_repair ###",
       "Return strict JSON only.",
       `Repair only these spreads: ${targetSpreads.join(", ")}`,
@@ -2735,6 +2822,7 @@ export async function generateStory(params: {
       "If a target spread is under target, expand it. Never compress it.",
       "If a target spread is already strong, keep its narrative substance and only adjust the exact weak point.",
       "If a spread now includes a character or encounter beat, the repaired image directive must reflect that current spread and not an older scene state.",
+      "Do not erase secondary encounters already present in the spread. Keep helpers, creatures, rivals, or witnesses visible when they matter to the scene.",
       "Self-check each repaired spread against its target range before returning JSON.",
       "Keep the current narrative substance and add only what is needed to reach density, clarity, and transition quality.",
       "Focus on the transitions around spreads 5 and 9 and the ending quality on spread 12.",
@@ -2777,6 +2865,7 @@ export async function generateStory(params: {
       "Each repaired spread must keep 3 to 6 blocks and be at least as dense as the current version.",
       "Expand thin spreads with concrete action, sensory detail, immediate consequence, and emotional progression already implied by the current text and the plan.",
       "If the repaired scene changes the visible action or encounter, update the image directive to match the repaired scene exactly.",
+      "If the current spread already contains a helper, creature, rival, or witness, keep that encounter visible while densifying.",
       "Do not add meta text, directives, or generic filler.",
       "Self-check each repaired spread against its target range before returning JSON.",
       "Current target spreads:",
@@ -2805,6 +2894,7 @@ export async function generateStory(params: {
           )
           .map((warning) => warning.spread as number)
           .filter((spread) => spread >= 1 && spread <= totalSpreads)
+          .filter((spread) => isBoundaryRepairSpread(spread))
       )
     ).sort((left, right) => left - right);
 
@@ -2822,7 +2912,7 @@ export async function generateStory(params: {
       )
     ).sort((left, right) => left - right);
 
-  const isBoundaryRepairSpread = (spread: number) => [5, 7, 9, 11, 12].includes(spread);
+  const isBoundaryRepairSpread = (spread: number) => [5, 9, 12].includes(spread);
 
   const finalStorageSchema = createStoryOutputSchema({
     totalSpreads,
@@ -2924,11 +3014,8 @@ export async function generateStory(params: {
   ) =>
     stageRepairSpreads.length > 0 ||
     storageRepairSpreads.length > 0 ||
-    validation.underMinPages.length > 0 ||
-    validation.overMaxPages.length > 0 ||
-    (validation.warnings ?? []).some(
-      (message) => /\b(5|9|12)\b/.test(message) || /ending|resolution|transition/i.test(message)
-    );
+    validation.underMinPages.some((page) => isBoundaryRepairSpread(page)) ||
+    validation.overMaxPages.some((page) => isBoundaryRepairSpread(page));
 
   const targetSpreadsForBoundaryRepair = (
     validation: ReturnType<typeof validateStoryEngineV2>,
@@ -2936,7 +3023,7 @@ export async function generateStory(params: {
     storageRepairSpreads: number[]
   ) => {
     const spreads = new Set<number>(
-      [5, 7, 9, 11, 12, ...stageRepairSpreads, ...storageRepairSpreads].filter(isBoundaryRepairSpread)
+      [5, 9, 12, ...stageRepairSpreads, ...storageRepairSpreads].filter(isBoundaryRepairSpread)
     );
     for (const page of validation.underMinPages) {
       if (isBoundaryRepairSpread(page)) spreads.add(page);
@@ -3425,42 +3512,7 @@ export async function generateStory(params: {
       normalizeRepeatedPassionLabels(normalizeRepeatedFearLabel(finalStory, params.generationInput), params.generationInput),
       params.generationInput
     );
-    const stageDensitySpreads = collectStageDensityRepairSpreads();
-    const storageDensitySpreads = collectStorageDensityRepairSpreads(finalStory);
     warnings.push(...toStoryWarnings(validation));
-
-    if (shouldRunDensityRepair(validation, stageDensitySpreads, storageDensitySpreads)) {
-      const targetSpreads = targetSpreadsForDensityRepair(validation, stageDensitySpreads, storageDensitySpreads);
-      if (targetSpreads.length > 0) {
-        const densityPrompt = buildDensityRepairPromptText(plan, finalStory, targetSpreads);
-        const response = await callStage("density_repair", densityPrompt, (raw) =>
-          parseSegmentPayload(raw, targetSpreads)
-        );
-        finalPromptMeta = response.promptMeta;
-        const repairedScenes = normalizeSegmentScenes("density_repair", response.parsed, targetSpreads, plan);
-        registerSceneCandidates(sceneCandidatesBySpread, repairedScenes);
-        const repairedDirectives = normalizeSegmentDirectives(response.parsed, targetSpreads, plan, {
-          existingDirectivesBySpread: imageDirectivesBySpread,
-          preserveVisualLocksOnly: true
-        });
-        const acceptedDirectiveSpreads = mergeDensityRepairScenes(scenesBySpread, repairedScenes, plan);
-        for (const directive of repairedDirectives) {
-          if (acceptedDirectiveSpreads.has(directive.spread)) {
-            imageDirectivesBySpread.set(directive.spread, directive);
-          }
-        }
-        finalStory = buildFinalStory(plan, scenesBySpread, imageDirectivesBySpread);
-        validation = validateStoryEngineV2(
-          normalizeRepeatedPassionLabels(
-            normalizeRepeatedFearLabel(finalStory, params.generationInput),
-            params.generationInput
-          ),
-          params.generationInput
-        );
-        warnings.push(...toStoryWarnings(validation));
-        emitStageLog("DENSITY_REPAIR_OK", { spreads: targetSpreads });
-      }
-    }
 
     const stageRepairSpreads = collectStageBoundaryRepairSpreads();
     const storageRepairSpreads = collectStorageBoundaryRepairSpreads(finalStory);
@@ -3509,6 +3561,8 @@ export async function generateStory(params: {
         );
       }
       emitStageLog("BOUNDARY_REPAIR_OK", { spreads: targetSpreads });
+    } else {
+      emitStageLog("BOUNDARY_REPAIR_SKIPPED", { spreads: [] });
     }
 
     const stabilizedSpreads = stabilizeStoryForStorage(

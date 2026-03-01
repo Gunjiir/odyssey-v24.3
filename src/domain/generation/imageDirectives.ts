@@ -281,6 +281,13 @@ const GENERIC_ARCHETYPE_PRESET: ArchetypePreset = {
   }
 };
 
+const ENCOUNTER_ROLE_PATTERNS: RegExp[] = [
+  /\b(witness dolphin|guardian crab|rival pirate|lighthouse family|ferry keeper|rope keeper)\b/iu,
+  /\b(dauphin temoin|dauphin témoin|crabe gardien|pirate rival|famille du phare|passeur du rivage|gardien du pont)\b/iu,
+  /\b(passeur|passeuse|gardien|gardienne|guide|capitaine|pirate|pirates|monstre|dragon|dauphin|dauphins|baleine|sirene|sirène|crabe|tortue|renard|geant|géant|voisin|voisine|ami|amie|famille|frere|frère|soeur|sœur|rival|temoin|témoin)\b/iu,
+  /\b(ferry keeper|guardian|guide|captain|pirate|monster|dragon|dolphin|whale|mermaid|crab|turtle|fox|giant|neighbor|friend|family|sibling|rival|witness)\b/iu
+];
+
 function normalizeText(value: unknown): string {
   return String(value ?? "")
     .replace(/\s+/g, " ")
@@ -443,13 +450,40 @@ function subjectForProps(params: {
   companionName?: string | null;
   petName?: string | null;
   beatTag: string;
+  encounterSubject?: string | null;
 }): string {
   const companion = normalizeText(params.companionName);
   const pet = normalizeText(params.petName);
+  const encounterSubject = normalizeText(params.encounterSubject);
   const beat = normalizeText(params.beatTag).toLowerCase();
+  if (encounterSubject) return `${params.heroName} and ${encounterSubject}`;
   if (beat === "bond" && companion) return `${params.heroName} and ${companion}`;
   if ((beat === "challenge" || beat === "climax") && pet) return `${params.heroName} with ${pet} close by`;
   return companion ? `${params.heroName} with ${companion} nearby` : params.heroName;
+}
+
+function extractEncounterSubject(params: {
+  sceneText?: string | null;
+  shortSummary?: string | null;
+  context: ImageDirectiveContext;
+}): string | null {
+  const combined = [params.sceneText, params.shortSummary]
+    .map((value) => normalizeText(value))
+    .filter(Boolean)
+    .join(" ");
+  if (!combined) return null;
+  for (const pattern of ENCOUNTER_ROLE_PATTERNS) {
+    const match = combined.match(pattern);
+    if (!match?.[0]) continue;
+    const label = sentenceFragment(match[0], "", 60);
+    const lower = label.toLowerCase();
+    const hero = normalizeText(params.context.heroName).toLowerCase();
+    const companion = normalizeText(params.context.companionName).toLowerCase();
+    const pet = normalizeText(params.context.petName).toLowerCase();
+    if (!lower || lower === hero || lower === companion || lower === pet) continue;
+    return label;
+  }
+  return null;
 }
 
 function propFromToken(token: string, ctx: ImageDirectiveContext, preset: UniversePreset): string | null {
@@ -482,10 +516,17 @@ function buildDirectiveDefaults(params: {
   const archetypePreset = findArchetypePreset(params.context.narrativeArchetype);
   const beat = normalizeText(params.beatTag) || beatForSpread(params.spread);
   const sceneSource = normalizeText(params.sceneText);
+  const summarySource = normalizeText(params.shortSummary);
   const actionSource = sceneSource || params.shortSummary;
+  const encounterSubject = extractEncounterSubject({
+    sceneText: sceneSource,
+    shortSummary: summarySource,
+    context: params.context
+  });
   const requiredProps = uniqueList(
     [
       ...params.mustInclude.map((token) => propFromToken(token, params.context, preset)),
+      encounterSubject,
       params.context.heroName
     ],
     6
@@ -500,11 +541,12 @@ function buildDirectiveDefaults(params: {
       heroName: params.context.heroName,
       companionName: params.context.companionName,
       petName: params.context.petName,
-      beatTag: beat
+      beatTag: beat,
+      encounterSubject
     }),
     setting: sentenceFragment(
-      actionSource
-        ? `${preset.defaultSetting}; ${preset.requiredCues.slice(0, 2).join(", ")}; ${actionSource}`
+      (sceneSource || summarySource)
+        ? `${preset.defaultSetting}; ${preset.requiredCues.slice(0, 2).join(", ")}; ${sceneSource || summarySource}`
         : preset.defaultSetting,
       preset.defaultSetting,
       170

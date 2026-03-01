@@ -37,6 +37,15 @@ function summarizeScene(summary: string, fallback: string): string {
   return `Illustration of ${sanitized.slice(0, 117).trim()}...`;
 }
 
+function summarizeDirectiveScene(setting: string, subject: string): string {
+  const settingText = sanitizeChildSafe(safeNonEmpty(setting, ""));
+  const subjectText = sanitizeChildSafe(safeNonEmpty(subject, ""));
+  const combined = [settingText, subjectText ? `focal subject ${subjectText}` : ""]
+    .filter(Boolean)
+    .join("; ");
+  return safeNonEmpty(combined, "Illustration of a calm, child-safe scene.");
+}
+
 function actionFromBeat(beat: string): string {
   switch (beat) {
     case "intro":
@@ -138,9 +147,9 @@ export function planPagesFromStory(story: StoryOutput, ctx: GenerationContext): 
     const { camera, light } = cameraAndLightFromBeat(beat);
     const descriptionScenePage =
       resolvedDirective?.source === "directive"
-        ? summarizeScene(
-            `${resolvedDirective.directive.setting} ${resolvedDirective.directive.subject}`,
-            page.text
+        ? summarizeDirectiveScene(
+            resolvedDirective.directive.setting,
+            resolvedDirective.directive.subject
           )
         : summarizeScene(summary?.short_summary ?? "", page.text);
     const actionChildMain =

@@ -9,7 +9,7 @@ import {
 } from "../queues/index.js";
 import { enqueueTextGenerationJob } from "../queues/textJobs.js";
 import { prisma } from "../../infra/prisma.js";
-import { Prisma, type GenerationRun } from "@prisma/client";
+import { ArtifactType, Prisma, type GenerationRun } from "@prisma/client";
 import { env } from "../../infra/env.js";
 import { assertRedisAvailable } from "../../infra/redis.js";
 import { createStorageProvider } from "../../providers/storage.js";
@@ -3547,6 +3547,42 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
           : backKey
           ? storage.getPublicUrl(backKey)
           : null;
+      const resolveCoverFallbackFromStoryImage = async (pageNumber: number) => {
+        const artifact = await prisma.artifact.findFirst({
+          where: {
+            orderId,
+            type: ArtifactType.IMAGE_PAGE,
+            pageNumber
+          },
+          orderBy: { createdAt: "desc" }
+        });
+        if (!artifact) return null;
+        if (typeof artifact.url === "string" && artifact.url.trim()) return artifact.url.trim();
+        if (typeof artifact.storageKey === "string" && artifact.storageKey.trim()) {
+          return storage.getPublicUrl(artifact.storageKey.trim());
+        }
+        return null;
+      };
+      const resolvedFrontUrl = frontUrl ?? (await resolveCoverFallbackFromStoryImage(1));
+      const resolvedBackUrl = backUrl ?? (await resolveCoverFallbackFromStoryImage(12));
+      if (!frontUrl && resolvedFrontUrl) {
+        console.log(
+          JSON.stringify({
+            event: "COVER_FRONT_FALLBACK_FROM_SPREAD",
+            orderId,
+            pageNumber: 1
+          })
+        );
+      }
+      if (!backUrl && resolvedBackUrl) {
+        console.log(
+          JSON.stringify({
+            event: "COVER_BACK_FALLBACK_FROM_SPREAD",
+            orderId,
+            pageNumber: 12
+          })
+        );
+      }
       const assetsForCover = assets;
       const metadataForCover = metadataForPrint;
       const siteUrl =
@@ -3596,7 +3632,7 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         (qualityErr as any).code = "FAILED_QUALITY";
         throw qualityErr;
       }
-      if (!frontUrl || !backUrl) {
+      if (!resolvedFrontUrl || !resolvedBackUrl) {
         const qualityErr = new Error("FAILED_QUALITY: cover images missing for wrap render");
         (qualityErr as any).code = "FAILED_QUALITY";
         throw qualityErr;
@@ -3612,8 +3648,8 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
               workbookTitle: coverWorkbookTitle,
               childName: contractInput.child.name,
               subtitle: `Une odyssee pour ${contractInput.child.name.split(/\s+/)[0] ?? contractInput.child.name}`,
-              frontImageUrl: frontUrl,
-              backImageUrl: backUrl,
+              frontImageUrl: resolvedFrontUrl,
+              backImageUrl: resolvedBackUrl,
               siteUrl,
               qrTargetUrl,
               bookBackBlurb: coverBackBlurb,

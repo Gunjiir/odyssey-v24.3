@@ -220,4 +220,20 @@ describe("imageDirectives", () => {
     expect(directive.visible_action).toContain("rope keeper");
     expect(directive.setting).toContain("rope keeper");
   });
+
+  it("keeps an encountered role in the directive subject when the scene text names it", () => {
+    const context = createImageDirectiveContextFromInput(sampleGenerationInput);
+    const directive = buildCanonicalImageDirective({
+      spread: 9,
+      beatTag: "bond",
+      shortSummary: "Lina crosses the cove with a witness dolphin nearby",
+      sceneText:
+        "Lina waves to a witness dolphin near the cove and follows the dolphin toward the calmer water path.",
+      mustInclude: ["HERO"],
+      context
+    });
+
+    expect(directive.subject.toLowerCase()).toContain("dolphin");
+    expect(directive.required_props.join(" ").toLowerCase()).toContain("dolphin");
+  });
 });

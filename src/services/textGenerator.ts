@@ -11,7 +11,6 @@ import { env } from "../infra/env.js";
 import { incCounter, observeTimer } from "../infra/observability.js";
 import { getActiveStoryPromptVersion } from "../domain/generation/promptBuilder.js";
 import { buildVariationPack, type VariationPack } from "../domain/variation/variationPack.js";
-import { computeRepetitionScore } from "../domain/story/repetitionCheck.js";
 import { enforceStoryEngineV2 } from "../domain/generation/storyEngineV2.js";
 import { buildFallbackStoryTitle } from "../domain/story/title.js";
 import { withCompatMirrors } from "../domain/generation/storyOutput.schema.js";
@@ -99,6 +98,10 @@ function isHardFailureWithoutFallback(err: unknown): boolean {
     message.includes("words outside hard window") ||
     message === "FAILED_QUALITY"
   );
+}
+
+function isSimMode(): boolean {
+  return env.ODYSSEY_SIM_MODE || env.AI_SIM_MODE;
 }
 
 function buildFallbackStory(input: GenerationInputV1): StoryOutput {
@@ -263,31 +266,6 @@ export async function generateStoryWithFallback(
             traceContext: hooks?.traceContext,
             onLlmCallEvent: hooks?.onLlmCallEvent
           });
-      if (!generator) {
-        const repetitionScore = computeRepetitionScore(
-          story.pages.map((page) => page.text ?? "")
-        );
-        if (repetitionScore > 0.2 && bumpUsed === 0) {
-          bumpUsed = 1;
-          variationPack = buildVariationPack({
-            seed: variationPack.seedBase,
-            bump: 1,
-            totalPages: input.book.totalPages,
-            ageMode: input.aging.mode,
-            universeId: input.narrative.universeCategory ?? "",
-            seasonId: options?.seasonId ?? null
-          });
-          story = await generateStory({
-            generationInput: input,
-            continuityBlock,
-            seedSource,
-            variationSeed: seedBase,
-            variationPack,
-            traceContext: hooks?.traceContext,
-            onLlmCallEvent: hooks?.onLlmCallEvent
-          });
-        }
-      }
       const durationMs = Date.now() - startedAt;
       observeTimer("llm_text_duration_ms", durationMs, { model, promptVersion });
       incCounter("llm_text_success_count", { model, promptVersion });
@@ -332,6 +310,15 @@ export async function generateStoryWithFallback(
   }
   if (isProviderTransportError(lastError)) {
     throw lastError;
+  }
+  if (!isSimMode()) {
+    const qualityError: any = new Error(
+      `FAILED_QUALITY: text generation failed without deterministic prose fallback (${String(
+        (lastError as any)?.message ?? "unknown_error"
+      )})`
+    );
+    qualityError.code = "FAILED_QUALITY";
+    throw qualityError;
   }
   const story = buildFallbackStory(input);
   const enforcedFallback = enforceStoryEngineV2(story, input);

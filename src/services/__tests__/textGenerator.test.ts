@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { ENUMS } from "../../domain/generation/contract.js";
 import { generateStoryWithFallback } from "../textGenerator.js";
 
@@ -38,17 +38,47 @@ const baseInput = {
 };
 
 describe("generateStoryWithFallback", () => {
-  it("returns fallback story when generator fails", async () => {
+  const previousSim = process.env.ODYSSEY_SIM_MODE;
+  const previousAiSim = process.env.AI_SIM_MODE;
+
+  afterEach(() => {
+    if (previousSim === undefined) {
+      delete process.env.ODYSSEY_SIM_MODE;
+    } else {
+      process.env.ODYSSEY_SIM_MODE = previousSim;
+    }
+    if (previousAiSim === undefined) {
+      delete process.env.AI_SIM_MODE;
+    } else {
+      process.env.AI_SIM_MODE = previousAiSim;
+    }
+  });
+
+  it("fails with FAILED_QUALITY instead of building a deterministic prose fallback in prod-like mode", async () => {
+    process.env.ODYSSEY_SIM_MODE = "false";
+    process.env.AI_SIM_MODE = "false";
+
+    await expect(
+      generateStoryWithFallback(baseInput as any, async () => {
+        throw new Error("timeout");
+      })
+    ).rejects.toMatchObject({
+      code: "FAILED_QUALITY"
+    });
+  });
+
+  it("keeps SIM fallback behavior when sim mode is enabled", async () => {
+    process.env.ODYSSEY_SIM_MODE = "true";
+    process.env.AI_SIM_MODE = "false";
+
     const result = await generateStoryWithFallback(baseInput as any, async () => {
       throw new Error("timeout");
     });
+
     expect(result.status).toBe("TEXT_FAILED_RECOVERED");
     expect(result.story.pages.length).toBe(24);
     expect(result.story.pages[0]?.page).toBe(1);
     expect(result.story.pages[23]?.page).toBe(24);
-    const lastText = result.story.pages[23]?.text ?? "";
-    expect(lastText).toContain(baseInput.symbolism.finalBadge);
-    expect(lastText.split("\n").length).toBeGreaterThan(1);
   });
 
   it("does not fallback on local STORY_ENGINE_V2_INVALID failures", async () => {

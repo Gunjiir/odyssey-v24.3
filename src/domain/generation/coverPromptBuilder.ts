@@ -13,6 +13,8 @@ const COVER_FRONT_BLOCK = [
   "The child hero must be unmistakably visible on the front cover, not hidden by scenery or atmosphere.",
   "Prefer a medium shot or medium-close shot with the hero occupying a clear focal area.",
   "Show at least one relational cue from the story world: companion, comfort object, pet, or guiding symbol near the hero.",
+  "The focal zone must contain an actual character figure, not only scenery, fog, sky, or abstract light.",
+  "Keep the hero plus one story-world cue readable enough that the cover still works as a thumbnail.",
   "Avoid empty scenic front covers or covers where the hero becomes a tiny background figure.",
   "Emotional turning point mood aligned with the narrative arc.",
   "NO TEXT, NO LETTERS, NO WATERMARK."

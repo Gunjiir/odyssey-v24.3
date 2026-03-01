@@ -28,7 +28,7 @@ describe("pdf story source", () => {
       },
       book: {
         total_spreads: 12,
-        physical_pages: sampleGenerationInput.book.totalPages,
+        physical_pages: 24,
         pegi_level: 3
       },
       scenes: Array.from({ length: 12 }, (_, index) => ({
@@ -55,7 +55,7 @@ describe("pdf story source", () => {
         ],
         secondary_echo: null
       })),
-      climax_spreads: [10],
+      climax_spreads: [10, 11],
       final_badge: "brave_heart",
       closing_mantra: "Un pas, puis un autre.",
       scene_summaries: Array.from({ length: 12 }, (_, index) => ({

@@ -291,21 +291,9 @@ function makeBoundaryRepairJson() {
         secondary_echo: null
       },
       {
-        spread: 7,
-        beat_tag: "challenge",
-        blocks: [blockText(7, 1), blockText(7, 2), blockText(7, 3), blockText(7, 4)],
-        secondary_echo: null
-      },
-      {
         spread: 9,
         beat_tag: "bond",
         blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
-        secondary_echo: null
-      },
-      {
-        spread: 11,
-        beat_tag: "climax",
-        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
         secondary_echo: null
       },
       {
@@ -367,7 +355,7 @@ function makeShortSegmentJsonForEnding() {
       {
         spread: 9,
         beat_tag: "bond",
-        blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
+        blocks: ["Alessandro tremble.", "Lumi l'aide.", "Il avance encore."],
         secondary_echo: null
       },
       {
@@ -379,7 +367,7 @@ function makeShortSegmentJsonForEnding() {
       {
         spread: 11,
         beat_tag: "climax",
-        blocks: ["Alessandro tremble.", "Lumi l'aide.", "Il avance encore."],
+        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
         secondary_echo: null
       },
       {
@@ -402,21 +390,9 @@ function makeBoundaryRepairJsonForEnding() {
         secondary_echo: null
       },
       {
-        spread: 7,
-        beat_tag: "challenge",
-        blocks: [blockText(7, 1), blockText(7, 2), blockText(7, 3), blockText(7, 4)],
-        secondary_echo: null
-      },
-      {
         spread: 9,
         beat_tag: "bond",
         blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
-        secondary_echo: null
-      },
-      {
-        spread: 11,
-        beat_tag: "climax",
-        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
         secondary_echo: null
       },
       {
@@ -439,21 +415,9 @@ function makeBoundaryRepairJsonWithLooseMustInclude() {
         secondary_echo: null
       },
       {
-        spread: 7,
-        beat_tag: "challenge",
-        blocks: [blockText(7, 1), blockText(7, 2), blockText(7, 3), blockText(7, 4)],
-        secondary_echo: null
-      },
-      {
         spread: 9,
         beat_tag: "bond",
         blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
-        secondary_echo: null
-      },
-      {
-        spread: 11,
-        beat_tag: "climax",
-        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
         secondary_echo: null
       },
       {
@@ -465,9 +429,7 @@ function makeBoundaryRepairJsonWithLooseMustInclude() {
     ],
     scene_summaries: [
       { spread: 5, beat_tag: "challenge", short_summary: "Spread 5", must_include: ["HERO"] },
-      { spread: 7, beat_tag: "challenge", short_summary: "Spread 7", must_include: ["HERO"] },
       { spread: 9, beat_tag: "bond", short_summary: "Spread 9", must_include: ["HERO", "INCLUSIVE_COMPAN"] },
-      { spread: 11, beat_tag: "climax", short_summary: "Spread 11", must_include: ["HERO"] },
       { spread: 12, beat_tag: "resolution", short_summary: "Spread 12", must_include: ["FINAL_BADGE"] }
     ]
   });
@@ -515,18 +477,6 @@ function makeShortBoundaryRepairJson() {
         secondary_echo: null
       },
       {
-        spread: 7,
-        beat_tag: "challenge",
-        blocks: [blockText(7, 1), blockText(7, 2), blockText(7, 3)],
-        secondary_echo: null
-      },
-      {
-        spread: 11,
-        beat_tag: "climax",
-        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3)],
-        secondary_echo: null
-      },
-      {
         spread: 12,
         beat_tag: "resolution",
         blocks: [blockText(12, 1), blockText(12, 2), blockText(12, 3), "Une autre aube attend encore."],
@@ -536,35 +486,17 @@ function makeShortBoundaryRepairJson() {
   });
 }
 
-function makeBoundaryRepairJsonWithRegressedSevenAndTwelve() {
+function makeBoundaryRepairJsonWithRegressedNineAndTwelve() {
   return JSON.stringify({
     scenes: [
       {
-        spread: 5,
-        beat_tag: "challenge",
-        blocks: [blockText(5, 1), blockText(5, 2), blockText(5, 3), blockText(5, 4)],
-        secondary_echo: null
-      },
-      {
-        spread: 7,
-        beat_tag: "challenge",
+        spread: 9,
+        beat_tag: "bond",
         blocks: [
           "Alessandro ralentit.",
           "Lumi lui montre un repere.",
           "Il repart avec prudence."
         ],
-        secondary_echo: null
-      },
-      {
-        spread: 9,
-        beat_tag: "bond",
-        blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
-        secondary_echo: null
-      },
-      {
-        spread: 11,
-        beat_tag: "climax",
-        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
         secondary_echo: null
       },
       {
@@ -684,42 +616,28 @@ describe("flowA story plan pipeline", () => {
     expect(joinedSpreadFive).not.toContain("garde Pikachu contre lui");
   });
 
-  it("turns far-out word count into a warning and repairs early spreads through density repair only", async () => {
+  it("fails early when a non-boundary spread stays under target after local cleanup", async () => {
     const llm = buildSequentialLlm([
       makePlanJson(),
       makeShortSegmentJson(1, 4, 1),
       makeSegmentJson(5, 8),
-      makeSegmentJson(9, 12),
-      makeDensityRepairJson([1]),
-      makeBoundaryRepairJson()
+      makeSegmentJson(9, 12)
     ]);
 
-    const story = await generateStory({
-      generationInput: buildInput(),
-      llm
-    });
-    const warnings = getStoryWarnings(story);
-    const spreadOne = story.scenes.find((scene) => scene.spread === 1);
-
-    expect(spreadOne).toBeTruthy();
-    expect(joinSceneBlocks(spreadOne!.blocks)).toContain("Au spread 1-1");
-    expect(joinSceneBlocks(spreadOne!.blocks)).not.toContain("Alessandro voit la mer");
-    expect(
-      warnings.some(
-        (warning) =>
-          (warning.code === "WORD_RANGE_HARD" || warning.code === "WORD_RANGE_SOFT") &&
-          warning.spread === 1
-      )
-    ).toBe(true);
+    await expect(
+      generateStory({
+        generationInput: buildInput(),
+        llm
+      })
+    ).rejects.toThrow(/FAILED_QUALITY: spread 1 under target min/i);
   });
 
-  it("routes ending spreads with storage hard-window issues through boundary repair", async () => {
+  it("routes ending boundary spreads through boundary repair only", async () => {
     const llm = buildSequentialLlm([
       makePlanJson(),
       makeSegmentJson(1, 4),
       makeSegmentJson(5, 8),
       makeShortSegmentJsonForEnding(),
-      makeDensityRepairJson([11, 12]),
       makeBoundaryRepairJsonForEnding()
     ]);
 
@@ -728,20 +646,19 @@ describe("flowA story plan pipeline", () => {
       llm
     });
 
-    const spreadEleven = story.scenes.find((scene) => scene.spread === 11);
+    const spreadNine = story.scenes.find((scene) => scene.spread === 9);
     const spreadTwelve = story.scenes.find((scene) => scene.spread === 12);
 
-    expect(joinSceneBlocks(spreadEleven!.blocks)).toContain("Au spread 11-1");
+    expect(joinSceneBlocks(spreadNine!.blocks)).toContain("Au spread 9-1");
     expect(joinSceneBlocks(spreadTwelve!.blocks)).toContain("Au spread 12-1");
   });
 
-  it("uses density repair to expand under-dense spreads before boundary repair", async () => {
+  it("allows boundary spreads to be repaired once after the three write segments", async () => {
     const llm = buildSequentialLlm([
       makePlanJson(),
-      makeShortSegmentJson(1, 4, 1),
+      makeSegmentJson(1, 4),
       makeSegmentJson(5, 8),
-      makeSegmentJson(9, 12),
-      makeDensityRepairJson([1]),
+      makeShortSegmentJsonForEnding(),
       makeBoundaryRepairJson()
     ]);
 
@@ -750,11 +667,11 @@ describe("flowA story plan pipeline", () => {
       llm
     });
 
-    const spreadOne = story.scenes.find((scene) => scene.spread === 1);
+    const spreadNine = story.scenes.find((scene) => scene.spread === 9);
 
-    expect(spreadOne).toBeTruthy();
-    expect(spreadOne!.blocks.length).toBeGreaterThanOrEqual(4);
-    expect(joinSceneBlocks(spreadOne!.blocks)).toContain("Au spread 1-1");
+    expect(spreadNine).toBeTruthy();
+    expect(spreadNine!.blocks.length).toBeGreaterThanOrEqual(4);
+    expect(joinSceneBlocks(spreadNine!.blocks)).toContain("Au spread 9-1");
   });
 
   it("accepts a partial STORY_JSON_V3 payload for a write segment without requiring full-story fields", async () => {
@@ -776,28 +693,21 @@ describe("flowA story plan pipeline", () => {
     expect(story.scenes.find((scene) => scene.spread === 5)?.blocks.length).toBeGreaterThanOrEqual(3);
   });
 
-  it("keeps density-repaired spreads when boundary repair would move them farther from target", async () => {
+  it("fails if boundary repair still returns an under-target boundary spread", async () => {
     const llm = buildSequentialLlm([
       makePlanJson(),
       makeSegmentJson(1, 4),
-      makeShortSegmentJson(5, 8, 7),
-      makeShortSegmentJson(9, 12, 12),
-      makeDensityRepairJson([7, 12]),
-      makeBoundaryRepairJsonWithRegressedSevenAndTwelve()
+      makeSegmentJson(5, 8),
+      makeShortSegmentJsonForTargets(9, 12, [9, 12]),
+      makeBoundaryRepairJsonWithRegressedNineAndTwelve()
     ]);
 
-    const story = await generateStory({
-      generationInput: buildInput(),
-      llm
-    });
-
-    const spreadSeven = story.scenes.find((scene) => scene.spread === 7);
-    const spreadTwelve = story.scenes.find((scene) => scene.spread === 12);
-
-    expect(joinSceneBlocks(spreadSeven!.blocks)).toContain("Au spread 7-1");
-    expect(joinSceneBlocks(spreadSeven!.blocks)).not.toContain("Alessandro ralentit.");
-    expect(joinSceneBlocks(spreadTwelve!.blocks)).toContain("Au spread 12-1");
-    expect(joinSceneBlocks(spreadTwelve!.blocks)).not.toContain("Le calme revient.");
+    await expect(
+      generateStory({
+        generationInput: buildInput(),
+        llm
+      })
+    ).rejects.toThrow(/spread 9 under target min/i);
   });
 
   it("normalizes truncated must_include tokens inside repair scene summaries", async () => {
@@ -818,23 +728,20 @@ describe("flowA story plan pipeline", () => {
     expect(story.scene_summaries.find((summary) => summary.spread === 9)?.must_include).toContain("HERO");
   });
 
-  it("stabilizes late under-dense spreads locally before final storage hard-fail", async () => {
+  it("fails instead of locally padding late non-boundary spreads", async () => {
     const llm = buildSequentialLlm([
       makePlanJsonWithDetailedSpreads([9, 10]),
       makeSegmentJson(1, 4),
       makeSegmentJson(5, 8),
       makeShortSegmentJsonForTargets(9, 12, [9, 10]),
-      makeShortSegmentJsonForTargets(9, 10, [9, 10]),
       makeBoundaryRepairJson()
     ]);
 
-    const story = await generateStory({
-      generationInput: buildInput(),
-      llm
-    });
-
-    const spreadTen = story.scenes.find((scene) => scene.spread === 10);
-
-    expect(joinSceneBlocks(spreadTen!.blocks)).toContain("trois planches sures");
+    await expect(
+      generateStory({
+        generationInput: buildInput(),
+        llm
+      })
+    ).rejects.toThrow(/FAILED_QUALITY: spread 10 under target min/i);
   });
 });

@@ -253,6 +253,8 @@ describe("planPagesFromStory", () => {
     expect(plans[0].imageDirectiveSource).toBe("directive");
     expect(plans[0].actionChildMain).toContain("spread 1");
     expect(plans[0].imageDirective?.subject).toBe("Noa and Luna");
+    expect(plans[0].descriptionScenePage).toContain("Forest spread 1 with readable landmarks");
+    expect(plans[0].descriptionScenePage).toContain("focal subject Noa and Luna");
   });
 
   it("keeps legacy reconstruction when directives are absent", () => {

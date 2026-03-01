@@ -57,5 +57,6 @@ describe("cover prompt", () => {
     const front = buildCoverPromptLockedV1({ input: baseInput, cover: "front" });
     expect(front.prompt).toContain("must be unmistakably visible on the front cover");
     expect(front.prompt).toContain("Avoid empty scenic front covers");
+    expect(front.prompt).toContain("The focal zone must contain an actual character figure");
   });
 });
