@@ -148,13 +148,23 @@ export function renderWrapCoverHtml(params: {
         height: 100%;
         object-fit: cover;
       }
+      .front-image {
+        z-index: 0;
+        transform: scale(1.035);
+        transform-origin: center center;
+        filter: saturate(1.04) contrast(1.02);
+      }
+      .back-image {
+        z-index: 0;
+      }
       .book-front::after {
         content: "";
         position: absolute;
         inset: 0;
+        z-index: 1;
         background:
-          radial-gradient(circle at 50% 22%, rgba(255,255,255,0.18), transparent 36%),
-          linear-gradient(180deg, rgba(10, 14, 24, 0.22), rgba(10, 14, 24, 0.05) 45%, rgba(10, 14, 24, 0.44));
+          radial-gradient(circle at 52% 20%, rgba(255,255,255,0.16), transparent 34%),
+          linear-gradient(180deg, rgba(10, 14, 24, 0.12), rgba(10, 14, 24, 0.03) 42%, rgba(10, 14, 24, 0.26));
       }
       .front-safe, .back-safe {
         position: absolute;
@@ -179,13 +189,13 @@ export function renderWrapCoverHtml(params: {
       .title-stack {
         align-self: center;
         width: 82%;
-        margin-top: 46mm;
+        margin-top: 40mm;
         padding: 9mm 9mm 7mm;
-        background: linear-gradient(180deg, rgba(253,249,240,0.76), rgba(253,249,240,0.38));
-        border: 0.2mm solid rgba(255,255,255,0.45);
+        background: linear-gradient(180deg, rgba(253,249,240,0.72), rgba(253,249,240,0.26));
+        border: 0.2mm solid rgba(255,255,255,0.4);
         border-radius: 4.5mm;
-        backdrop-filter: blur(1.5mm);
-        box-shadow: 0 1.4mm 5mm rgba(0,0,0,0.18);
+        backdrop-filter: blur(1.1mm);
+        box-shadow: 0 1.2mm 4.2mm rgba(0,0,0,0.14);
       }
       .title {
         margin: 0;
@@ -395,6 +405,27 @@ export function renderWrapCoverHtml(params: {
   </head>
   <body>
     <section class="spread">
+      <section class="panel front ${params.productType === "BOOK_A4" ? "book-front" : "workbook-front"}">
+        ${params.productType === "BOOK_A4" ? frontImage : ""}
+        ${params.productType === "WORKBOOK_A5" ? `<div class="workbook-frame"></div><div class="workbook-symbol"></div>` : ""}
+        <div class="front-safe">
+          <div class="title-stack">
+            <h1 class="title">${title}</h1>
+            <p class="subtitle">${subtitlePrefix} <span class="subtitle-name">${childName}</span></p>
+          </div>
+          ${params.productType === "BOOK_A4" ? `<div class="front-credit">Edition narrative premium</div>` : ""}
+          <div class="front-brand">${logo}</div>
+        </div>
+      </section>
+      <section class="panel spine">
+        <div class="spine-safe">
+          <div class="spine-text">
+            <span class="spine-title">${spineTitle}</span>
+            <span class="spine-child">${childName}</span>
+          </div>
+        </div>
+        <div class="spine-logo">${logo}</div>
+      </section>
       <section class="panel back ${params.productType === "BOOK_A4" ? "book-back" : "workbook-back"}">
         ${backImage}
         <div class="back-overlay"></div>
@@ -412,27 +443,6 @@ export function renderWrapCoverHtml(params: {
           <div class="qr-caption">Scannez pour retrouver votre bibliotheque.</div>
         </div>
         <div class="copyright">${escapeHtml(params.copyrightLine)}</div>
-      </section>
-      <section class="panel spine">
-        <div class="spine-safe">
-          <div class="spine-text">
-            <span class="spine-title">${spineTitle}</span>
-            <span class="spine-child">${childName}</span>
-          </div>
-        </div>
-        <div class="spine-logo">${logo}</div>
-      </section>
-      <section class="panel front ${params.productType === "BOOK_A4" ? "book-front" : "workbook-front"}">
-        ${params.productType === "BOOK_A4" ? frontImage : ""}
-        ${params.productType === "WORKBOOK_A5" ? `<div class="workbook-frame"></div><div class="workbook-symbol"></div>` : ""}
-        <div class="front-safe">
-          <div class="title-stack">
-            <h1 class="title">${title}</h1>
-            <p class="subtitle">${subtitlePrefix} <span class="subtitle-name">${childName}</span></p>
-          </div>
-          ${params.productType === "BOOK_A4" ? `<div class="front-credit">Edition narrative premium</div>` : ""}
-          <div class="front-brand">${logo}</div>
-        </div>
       </section>
     </section>
   </body>

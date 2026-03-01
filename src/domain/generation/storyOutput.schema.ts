@@ -6,6 +6,7 @@ import {
   type StoryScene,
   type StorySceneSummary
 } from "./storyOutputV3.schema.js";
+import { validateImageDirectives } from "./imageDirectives.js";
 
 const tokenEnum = z.enum([
   "HERO",
@@ -849,6 +850,12 @@ function normalizeV3Story(
   params: { totalSpreads: number; physicalPages: number; climaxSpreadsCount: number }
 ): StoryOutput {
   const floored = compactV3StoryForStorage(applyV3QualityFloor(story));
+  if (Array.isArray(floored.image_directives)) {
+    const validation = validateImageDirectives(floored.image_directives);
+    if (!validation.ok) {
+      throw new Error(validation.errors.join("; "));
+    }
+  }
   validateStoryCounts(floored, params);
   validateBlocks(floored);
   return withCompatMirrorsV3(floored);

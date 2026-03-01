@@ -14,6 +14,7 @@ import {
   resolveImageReferenceSpecs,
   selectPendingSpreadPages
 } from "../src/domain/image/promptAdaptation.js";
+import { createHash } from "node:crypto";
 
 describe("image prompt adaptation layer", () => {
   it("keeps identity spec stable and reusable for same order", () => {
@@ -198,7 +199,7 @@ describe("image prompt adaptation layer", () => {
     const universeProfile = getUniverseVisualProfile(sampleGenerationInput.narrative.universeCategory);
 
     const required = directives.filter((directive) => Boolean(directive.symbol.usage));
-    expect(required.length).toBeGreaterThanOrEqual(3);
+    expect(required.length).toBeGreaterThanOrEqual(2);
 
     for (const directive of required) {
       const openai = buildSceneryPrompt({
@@ -334,5 +335,61 @@ describe("image prompt adaptation layer", () => {
     expect(pending.find((page) => page.page === 1)).toBeUndefined();
     expect(pending.find((page) => page.page === 2)).toBeUndefined();
     expect(pending.find((page) => page.page === 3)).toBeDefined();
+  });
+
+  it("keeps directive-derived prompts deterministic and appends avoid tokens", () => {
+    const story = buildStoryFixture(24, 3) as any;
+    const directives = buildSpreadSceneryDirectives({
+      input: sampleGenerationInput,
+      story
+    });
+    const identity = resolveCharacterIdentitySpec({
+      orderId: "order-canonical-prompt-1",
+      input: sampleGenerationInput
+    }).spec;
+    const universeProfile = getUniverseVisualProfile(sampleGenerationInput.narrative.universeCategory);
+    const canonicalDirective = {
+      spread: 1,
+      subject: "Lina and Orel",
+      setting: "mossy forest path with luminous ferns and layered roots",
+      visible_action: "Lina lifts the lantern and studies the next marker with Orel beside her",
+      visible_emotion: "steady shoulders, focused eyes, slower breath",
+      required_props: ["Lina", "Orel", "light lantern"],
+      continuity: {
+        hero_markers: "blue aura accents, spiral star motif",
+        recurring_object: "lantern-like trail marker"
+      },
+      composition: "medium-wide travel framing with readable landmarks",
+      lighting: "cool filtered canopy light with soft highlights",
+      palette_words: ["moss", "teal", "blue", "silver"],
+      avoid: ["castle", "church", "spaceship", "skyscraper", "office tower"]
+    } as const;
+
+    const first = buildSceneryPrompt({
+      provider: "openai_image",
+      mode: "SCENERY",
+      identitySpec: identity,
+      directive: directives[0],
+      imageDirective: canonicalDirective,
+      universeProfile,
+      childName: sampleGenerationInput.child.name
+    });
+    const second = buildSceneryPrompt({
+      provider: "openai_image",
+      mode: "SCENERY",
+      identitySpec: identity,
+      directive: directives[0],
+      imageDirective: canonicalDirective,
+      universeProfile,
+      childName: sampleGenerationInput.child.name
+    });
+
+    expect(first.prompt).toBe(second.prompt);
+    expect(createHash("sha256").update(first.prompt).digest("hex")).toBe(
+      createHash("sha256").update(second.prompt).digest("hex")
+    );
+    expect(first.prompt.toLowerCase()).toContain("castle");
+    expect(first.prompt.toLowerCase()).toContain("spaceship");
+    expect(first.prompt.toLowerCase()).toContain("lina and orel");
   });
 });

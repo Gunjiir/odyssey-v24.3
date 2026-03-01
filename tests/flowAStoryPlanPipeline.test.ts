@@ -94,6 +94,60 @@ function makeSegmentJson(startSpread: number, endSpread: number) {
   return JSON.stringify({ scenes });
 }
 
+function makeTypedPartialSegmentJson(startSpread: number, endSpread: number) {
+  const scenes = [];
+  const imageDirectives = [];
+  for (let spread = startSpread; spread <= endSpread; spread += 1) {
+    const beatTag =
+      spread === 1
+        ? "intro"
+        : spread <= 4
+        ? "explore"
+        : spread <= 7
+        ? "challenge"
+        : spread <= 9
+        ? "bond"
+        : spread <= 11
+        ? "climax"
+        : "resolution";
+    scenes.push({
+      spread,
+      beat_tag: beatTag,
+      blocks:
+        spread === 12
+          ? [
+              blockText(spread, 1),
+              blockText(spread, 2),
+              blockText(spread, 3),
+              "Une autre aube attend encore."
+            ]
+          : [blockText(spread, 1), blockText(spread, 2), blockText(spread, 3), blockText(spread, 4)],
+      secondary_echo: null
+    });
+    imageDirectives.push({
+      spread,
+      subject: `Alessandro au spread ${spread}`,
+      setting: `Ocean calme ${spread}`,
+      visible_action: `Alessandro avance au spread ${spread}`,
+      visible_emotion: "souffle lent, regard stable",
+      required_props: ["Alessandro", "Pikachu"],
+      continuity: {
+        hero_markers: "blue aura, spiral star",
+        recurring_object: "repere marin"
+      },
+      composition: "medium framing",
+      lighting: "soft ocean light",
+      palette_words: ["blue", "teal", "silver"],
+      avoid: ["castle", "church", "spaceship", "skyscraper", "office tower"]
+    });
+  }
+  return JSON.stringify({
+    type: "STORY_JSON_V3",
+    scenes,
+    image_directives: imageDirectives
+  });
+}
+
 function makeShortSegmentJson(startSpread: number, endSpread: number, targetSpread: number) {
   const scenes = [];
   for (let spread = startSpread; spread <= endSpread; spread += 1) {
@@ -114,9 +168,10 @@ function makeShortSegmentJson(startSpread: number, endSpread: number, targetSpre
       blocks:
         spread === targetSpread
           ? [
-              "Alessandro voit la mer.",
-              "Lumi reste pres de lui.",
-              "Le voyage commence."
+              "Alessandro voit la mer et suit la ligne claire des vagues avec attention. Lumi reste pres de lui pendant qu'il reprend doucement son souffle.",
+              "Un detail simple l'aide a comprendre le passage juste devant eux. Il garde son repere dans la main et observe encore avant d'avancer.",
+              "Le voyage commence sans bruit inutile, avec un mouvement prudent et concret. Alessandro ose un premier pas en gardant le cap.",
+              "La scene reste courte mais deja lisible pour la suite. Rien n'est resolu, pourtant il sait ou poser son regard."
             ]
           : spread === 12
           ? [
@@ -151,6 +206,12 @@ function makeBoundaryRepairJson() {
         spread: 9,
         beat_tag: "bond",
         blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 11,
+        beat_tag: "climax",
+        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
         secondary_echo: null
       },
       {
@@ -191,6 +252,12 @@ function makeBoundaryRepairJsonWithSpreadOne() {
         secondary_echo: null
       },
       {
+        spread: 11,
+        beat_tag: "climax",
+        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
+        secondary_echo: null
+      },
+      {
         spread: 12,
         beat_tag: "resolution",
         blocks: [blockText(12, 1), blockText(12, 2), blockText(12, 3), "Une autre aube attend encore."],
@@ -199,6 +266,100 @@ function makeBoundaryRepairJsonWithSpreadOne() {
     ]
   });
 }
+
+function makeShortSegmentJsonForEnding() {
+  return JSON.stringify({
+    scenes: [
+      {
+        spread: 9,
+        beat_tag: "bond",
+        blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 10,
+        beat_tag: "climax",
+        blocks: [blockText(10, 1), blockText(10, 2), blockText(10, 3), blockText(10, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 11,
+        beat_tag: "climax",
+        blocks: ["Alessandro tremble.", "Lumi l'aide.", "Il avance encore."],
+        secondary_echo: null
+      },
+      {
+        spread: 12,
+        beat_tag: "resolution",
+        blocks: ["Le calme revient.", "L'aube s'ouvre.", "Une autre aube attend encore."],
+        secondary_echo: null
+      }
+    ]
+  });
+}
+
+function makeBoundaryRepairJsonForEnding() {
+  return JSON.stringify({
+    scenes: [
+      {
+        spread: 5,
+        beat_tag: "challenge",
+        blocks: [blockText(5, 1), blockText(5, 2), blockText(5, 3), blockText(5, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 7,
+        beat_tag: "challenge",
+        blocks: [blockText(7, 1), blockText(7, 2), blockText(7, 3), blockText(7, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 9,
+        beat_tag: "bond",
+        blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 11,
+        beat_tag: "climax",
+        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 12,
+        beat_tag: "resolution",
+        blocks: [blockText(12, 1), blockText(12, 2), blockText(12, 3), "Une autre aube attend encore."],
+        secondary_echo: null
+      }
+    ]
+  });
+}
+
+function makeDensityRepairJson(spreads: number[]) {
+  return JSON.stringify({
+    scenes: spreads.map((spread) => ({
+      spread,
+      beat_tag:
+        spread === 1
+          ? "intro"
+          : spread <= 4
+          ? "explore"
+          : spread <= 7
+          ? "challenge"
+          : spread <= 9
+          ? "bond"
+          : spread <= 11
+          ? "climax"
+          : "resolution",
+      blocks:
+        spread === 12
+          ? [blockText(spread, 1), blockText(spread, 2), blockText(spread, 3), "Une autre aube attend encore."]
+          : [blockText(spread, 1), blockText(spread, 2), blockText(spread, 3), blockText(spread, 4)],
+      secondary_echo: null
+    }))
+  });
+}
+
 
 function makeShortBoundaryRepairJson() {
   return JSON.stringify({
@@ -222,9 +383,60 @@ function makeShortBoundaryRepairJson() {
         secondary_echo: null
       },
       {
+        spread: 11,
+        beat_tag: "climax",
+        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3)],
+        secondary_echo: null
+      },
+      {
         spread: 12,
         beat_tag: "resolution",
         blocks: [blockText(12, 1), blockText(12, 2), blockText(12, 3), "Une autre aube attend encore."],
+        secondary_echo: null
+      }
+    ]
+  });
+}
+
+function makeBoundaryRepairJsonWithRegressedSevenAndTwelve() {
+  return JSON.stringify({
+    scenes: [
+      {
+        spread: 5,
+        beat_tag: "challenge",
+        blocks: [blockText(5, 1), blockText(5, 2), blockText(5, 3), blockText(5, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 7,
+        beat_tag: "challenge",
+        blocks: [
+          "Alessandro ralentit.",
+          "Lumi lui montre un repere.",
+          "Il repart avec prudence."
+        ],
+        secondary_echo: null
+      },
+      {
+        spread: 9,
+        beat_tag: "bond",
+        blocks: [blockText(9, 1), blockText(9, 2), blockText(9, 3), blockText(9, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 11,
+        beat_tag: "climax",
+        blocks: [blockText(11, 1), blockText(11, 2), blockText(11, 3), blockText(11, 4)],
+        secondary_echo: null
+      },
+      {
+        spread: 12,
+        beat_tag: "resolution",
+        blocks: [
+          "Le calme revient.",
+          "Alessandro garde le repere.",
+          "Une autre aube attend encore."
+        ],
         secondary_echo: null
       }
     ]
@@ -334,13 +546,14 @@ describe("flowA story plan pipeline", () => {
     expect(joinedSpreadFive).not.toContain("garde Pikachu contre lui");
   });
 
-  it("turns far-out word count into a warning and lets boundary repair fix the spread", async () => {
+  it("turns far-out word count into a warning and repairs early spreads through density repair only", async () => {
     const llm = buildSequentialLlm([
       makePlanJson(),
       makeShortSegmentJson(1, 4, 1),
       makeSegmentJson(5, 8),
       makeSegmentJson(9, 12),
-      makeBoundaryRepairJsonWithSpreadOne()
+      makeDensityRepairJson([1]),
+      makeBoundaryRepairJson()
     ]);
 
     const story = await generateStory({
@@ -352,6 +565,100 @@ describe("flowA story plan pipeline", () => {
 
     expect(spreadOne).toBeTruthy();
     expect(joinSceneBlocks(spreadOne!.blocks)).toContain("Au spread 1-1");
-    expect(warnings.some((warning) => warning.code === "WORD_RANGE_HARD" && warning.spread === 1)).toBe(true);
+    expect(joinSceneBlocks(spreadOne!.blocks)).not.toContain("Alessandro voit la mer");
+    expect(
+      warnings.some(
+        (warning) =>
+          (warning.code === "WORD_RANGE_HARD" || warning.code === "WORD_RANGE_SOFT") &&
+          warning.spread === 1
+      )
+    ).toBe(true);
+  });
+
+  it("routes ending spreads with storage hard-window issues through boundary repair", async () => {
+    const llm = buildSequentialLlm([
+      makePlanJson(),
+      makeSegmentJson(1, 4),
+      makeSegmentJson(5, 8),
+      makeShortSegmentJsonForEnding(),
+      makeDensityRepairJson([11, 12]),
+      makeBoundaryRepairJsonForEnding()
+    ]);
+
+    const story = await generateStory({
+      generationInput: buildInput(),
+      llm
+    });
+
+    const spreadEleven = story.scenes.find((scene) => scene.spread === 11);
+    const spreadTwelve = story.scenes.find((scene) => scene.spread === 12);
+
+    expect(joinSceneBlocks(spreadEleven!.blocks)).toContain("Au spread 11-1");
+    expect(joinSceneBlocks(spreadTwelve!.blocks)).toContain("Au spread 12-1");
+  });
+
+  it("uses density repair to expand under-dense spreads before boundary repair", async () => {
+    const llm = buildSequentialLlm([
+      makePlanJson(),
+      makeShortSegmentJson(1, 4, 1),
+      makeSegmentJson(5, 8),
+      makeSegmentJson(9, 12),
+      makeDensityRepairJson([1]),
+      makeBoundaryRepairJson()
+    ]);
+
+    const story = await generateStory({
+      generationInput: buildInput(),
+      llm
+    });
+
+    const spreadOne = story.scenes.find((scene) => scene.spread === 1);
+
+    expect(spreadOne).toBeTruthy();
+    expect(spreadOne!.blocks.length).toBeGreaterThanOrEqual(4);
+    expect(joinSceneBlocks(spreadOne!.blocks)).toContain("Au spread 1-1");
+  });
+
+  it("accepts a partial STORY_JSON_V3 payload for a write segment without requiring full-story fields", async () => {
+    const llm = buildSequentialLlm([
+      makePlanJson(),
+      makeSegmentJson(1, 4),
+      makeTypedPartialSegmentJson(5, 8),
+      makeSegmentJson(9, 12),
+      makeBoundaryRepairJson()
+    ]);
+
+    const story = await generateStory({
+      generationInput: buildInput(),
+      llm
+    });
+
+    expect(story.scenes).toHaveLength(12);
+    expect(story.image_directives).toHaveLength(12);
+    expect(story.scenes.find((scene) => scene.spread === 5)?.blocks.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("keeps density-repaired spreads when boundary repair would move them farther from target", async () => {
+    const llm = buildSequentialLlm([
+      makePlanJson(),
+      makeSegmentJson(1, 4),
+      makeShortSegmentJson(5, 8, 7),
+      makeShortSegmentJson(9, 12, 12),
+      makeDensityRepairJson([7, 12]),
+      makeBoundaryRepairJsonWithRegressedSevenAndTwelve()
+    ]);
+
+    const story = await generateStory({
+      generationInput: buildInput(),
+      llm
+    });
+
+    const spreadSeven = story.scenes.find((scene) => scene.spread === 7);
+    const spreadTwelve = story.scenes.find((scene) => scene.spread === 12);
+
+    expect(joinSceneBlocks(spreadSeven!.blocks)).toContain("Au spread 7-1");
+    expect(joinSceneBlocks(spreadSeven!.blocks)).not.toContain("Alessandro ralentit.");
+    expect(joinSceneBlocks(spreadTwelve!.blocks)).toContain("Au spread 12-1");
+    expect(joinSceneBlocks(spreadTwelve!.blocks)).not.toContain("Le calme revient.");
   });
 });

@@ -1,4 +1,8 @@
 import type { StoryOutput } from "../generation/storyOutput.schema.js";
+import {
+  createImageDirectiveContextFromGenerationContext,
+  getSpreadDirective
+} from "../generation/imageDirectives.js";
 import type { GenerationContext } from "../types/generationContext.js";
 import type { LightMood, PageCamera, PagePlan } from "../types/pagePlan.js";
 
@@ -117,17 +121,32 @@ export function planPagesFromStory(story: StoryOutput, ctx: GenerationContext): 
   const summariesByPage = new Map(
     story.page_summaries.map((summary) => [summary.page, summary])
   );
+  const directiveContext = createImageDirectiveContextFromGenerationContext(ctx);
 
   const plans: PagePlan[] = [];
   for (const page of story.pages) {
     const summary = summariesByPage.get(page.page);
     const beat = summary?.beat_tag ?? page.beat_tag ?? "intro";
+    const resolvedDirective =
+      page.page >= 1 && page.page <= 12
+        ? getSpreadDirective({
+            story,
+            spreadIndex: page.page,
+            context: directiveContext
+          })
+        : null;
     const { camera, light } = cameraAndLightFromBeat(beat);
-    const descriptionScenePage = summarizeScene(
-      summary?.short_summary ?? "",
-      page.text
-    );
-    const actionChildMain = sanitizeChildSafe(actionFromBeat(beat));
+    const descriptionScenePage =
+      resolvedDirective?.source === "directive"
+        ? summarizeScene(
+            `${resolvedDirective.directive.setting} ${resolvedDirective.directive.subject}`,
+            page.text
+          )
+        : summarizeScene(summary?.short_summary ?? "", page.text);
+    const actionChildMain =
+      resolvedDirective?.source === "directive"
+        ? sanitizeChildSafe(resolvedDirective.directive.visible_action)
+        : sanitizeChildSafe(actionFromBeat(beat));
 
     const includeCompanion = shouldIncludeCompanionOnPage({
       pageNumber: page.page,
@@ -157,7 +176,9 @@ export function planPagesFromStory(story: StoryOutput, ctx: GenerationContext): 
       fearManifestation: fearManifestation ? sanitizeChildSafe(fearManifestation) : null,
       includeCompanion,
       includeTool,
-      passionElements: passionElements.length ? passionElements : undefined
+      passionElements: passionElements.length ? passionElements : undefined,
+      imageDirective: resolvedDirective?.directive,
+      imageDirectiveSource: resolvedDirective?.source ?? "legacy_reconstruction"
     };
 
     plans.push(plan);

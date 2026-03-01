@@ -4,6 +4,7 @@ import { GenerationInputV1 } from "./generationInput.js";
 import { buildStoryPrompt } from "./promptBuilder.js";
 import {
   applyV3QualityFloor,
+  createStoryOutputSchema,
   detectStoryShape,
   joinSceneBlocks,
   stripCompatMirrorsFromV3Candidate,
@@ -15,6 +16,15 @@ import {
 } from "./storyOutput.schema.js";
 import { storySceneSchema, storySceneSummarySchema } from "./storyOutputV3.schema.js";
 import { normalizeStoryOutput } from "./normalizeStoryOutput.js";
+import {
+  buildCanonicalImageDirective,
+  createImageDirectiveContextFromInput,
+  partialImageDirectiveSchema,
+  preserveVisualDirectiveLocks,
+  validateImageDirectives,
+  type CanonicalImageDirective
+} from "./imageDirectives.js";
+import { buildVisualCoherence } from "./visualCoherence.js";
 import { assertNoForbiddenTerms } from "../safety/promptSanitizer.js";
 import { buildVariationPack, formatVariationBlock, type VariationPack } from "../variation/variationPack.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -134,6 +144,7 @@ export type StoryLlmCallEvent = {
     | "write_1_4"
     | "write_5_8"
     | "write_9_12"
+    | "density_repair"
     | "boundary_repair"
     | "draft"
     | "part2"
@@ -150,7 +161,14 @@ export type StoryLlmCallEvent = {
 };
 
 export type StoryWarningItem = {
-  stage: "plan" | "write_1_4" | "write_5_8" | "write_9_12" | "boundary_repair" | "final_validation";
+  stage:
+    | "plan"
+    | "write_1_4"
+    | "write_5_8"
+    | "write_9_12"
+    | "density_repair"
+    | "boundary_repair"
+    | "final_validation";
   code: string;
   message: string;
   spread?: number;
@@ -787,10 +805,210 @@ function extractJsonObjectsFromSegment(source: string): string[] {
   throw new SyntaxError("No JSON object found in payload");
 }
 
+function splitJsonPayloadSegments(raw: string): string[] {
+  return String(raw ?? "")
+    .trim()
+    .split(/\n+\s*---\s*PART\s+\d+\s*---\s*\n+/i)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+}
+
+function extractIncompleteJsonSliceFromSegment(source: string): string | null {
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if ((char === "{" || char === "[") && depth === 0) {
+      start = index;
+      depth = 1;
+      continue;
+    }
+    if ((char === "{" || char === "[") && depth > 0) {
+      depth += 1;
+      continue;
+    }
+    if ((char === "}" || char === "]") && depth > 0) {
+      depth -= 1;
+      if (depth === 0) {
+        start = -1;
+      }
+    }
+  }
+
+  if (start < 0) return null;
+  const candidate = source.slice(start).trim();
+  return candidate.length ? candidate : null;
+}
+
+function analyzeJsonStructure(source: string): {
+  stack: Array<"{" | "[">;
+  inString: boolean;
+  escaped: boolean;
+  valid: boolean;
+} {
+  const stack: Array<"{" | "["> = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "{" || char === "[") {
+      stack.push(char);
+      continue;
+    }
+    if (char === "}" || char === "]") {
+      const expected = char === "}" ? "{" : "[";
+      if (stack[stack.length - 1] !== expected) {
+        return { stack, inString, escaped, valid: false };
+      }
+      stack.pop();
+    }
+  }
+
+  return { stack, inString, escaped, valid: true };
+}
+
+function stripDanglingJsonSuffix(source: string): string {
+  let next = source.trimEnd();
+  while (next.endsWith("\\")) {
+    next = next.slice(0, -1).trimEnd();
+  }
+  while (true) {
+    const previous = next;
+    next = next
+      .replace(/,\s*$/u, "")
+      .replace(/:\s*$/u, "")
+      .replace(/,\s*"[^"]*"\s*$/u, "")
+      .replace(/\{\s*"[^"]*"\s*$/u, "{")
+      .trimEnd();
+    if (next === previous) break;
+  }
+  return next;
+}
+
+function applyDeterministicJsonRepairs(source: string): string {
+  return String(source ?? "")
+    .trim()
+    .replace(/^\uFEFF/u, "")
+    .replace(/[“”]/gu, '"')
+    .replace(/[‘’]/gu, "'")
+    .replace(/,\s*([}\]])/gu, "$1")
+    .replace(/([{,]\s*)'([^'\r\n]+)'(\s*:)/gu, '$1"$2"$3')
+    .replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_-]*)(\s*:)/gu, '$1"$2"$3');
+}
+
+function repairMalformedJsonCandidate(source: string): string | null {
+  const candidate = applyDeterministicJsonRepairs(source);
+  if (!candidate) return null;
+  try {
+    JSON.parse(candidate);
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+function repairIncompleteJsonCandidate(source: string): string | null {
+  const trimmed = String(source ?? "").trim();
+  if (!trimmed) return null;
+
+  for (let trimCount = 0; trimCount < trimmed.length; trimCount += 1) {
+    let candidate = stripDanglingJsonSuffix(trimmed.slice(0, trimmed.length - trimCount));
+    if (!candidate) break;
+
+    let state = analyzeJsonStructure(candidate);
+    if (!state.valid) continue;
+
+    if (state.inString) {
+      candidate = `${candidate}"`;
+      candidate = stripDanglingJsonSuffix(candidate);
+      state = analyzeJsonStructure(candidate);
+      if (!state.valid || state.inString) continue;
+    }
+
+    const repaired = `${candidate}${state.stack
+      .slice()
+      .reverse()
+      .map((open) => (open === "{" ? "}" : "]"))
+      .join("")}`.replace(/,(\s*[}\]])/gu, "$1");
+
+    try {
+      JSON.parse(repaired);
+      return repaired;
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
+}
+
+function salvageIncompleteJsonCandidates(raw: string): ParsedJsonCandidate[] {
+  const segments = splitJsonPayloadSegments(raw);
+  const parsed: ParsedJsonCandidate[] = [];
+  for (const [index, segment] of segments.entries()) {
+    const incomplete = extractIncompleteJsonSliceFromSegment(segment);
+    if (!incomplete) continue;
+    const repaired = repairMalformedJsonCandidate(repairIncompleteJsonCandidate(incomplete) ?? incomplete);
+    if (!repaired) continue;
+    try {
+      parsed.push({
+        index,
+        raw: repaired,
+        parsed: JSON.parse(repaired)
+      });
+    } catch {
+      continue;
+    }
+  }
+  return parsed;
+}
+
 export function extractJsonObjects(raw: string): string[] {
   const source = String(raw ?? "").trim();
   if (!source) throw new SyntaxError("Empty JSON payload");
-  const segments = source.split(/\n+\s*---\s*PART\s+\d+\s*---\s*\n+/i).filter(Boolean);
+  const segments = splitJsonPayloadSegments(source);
   if (segments.length > 1) {
     const objects: string[] = [];
     let firstSyntaxError: SyntaxError | null = null;
@@ -835,20 +1053,39 @@ type ParsedJsonCandidate = {
 function parseJsonCandidates(raw: string): ParsedJsonCandidate[] {
   const parsed: ParsedJsonCandidate[] = [];
   let firstSyntaxError: SyntaxError | null = null;
-  for (const [index, candidate] of extractJsonObjects(raw).entries()) {
-    try {
-      parsed.push({
-        index,
-        raw: candidate,
-        parsed: JSON.parse(candidate)
-      });
-    } catch (error) {
-      if (!firstSyntaxError && error instanceof SyntaxError) {
-        firstSyntaxError = error;
+  try {
+    for (const [index, candidate] of extractJsonObjects(raw).entries()) {
+      try {
+        parsed.push({
+          index,
+          raw: candidate,
+          parsed: JSON.parse(candidate)
+        });
+      } catch (error) {
+        const repaired = repairMalformedJsonCandidate(candidate);
+        if (repaired) {
+          parsed.push({
+            index,
+            raw: repaired,
+            parsed: JSON.parse(repaired)
+          });
+          continue;
+        }
+        if (!firstSyntaxError && error instanceof SyntaxError) {
+          firstSyntaxError = error;
+        }
       }
+    }
+  } catch (error) {
+    if (!firstSyntaxError && error instanceof SyntaxError) {
+      firstSyntaxError = error;
+    } else {
+      throw error;
     }
   }
   if (parsed.length) return parsed;
+  const salvaged = salvageIncompleteJsonCandidates(raw);
+  if (salvaged.length) return salvaged;
   if (firstSyntaxError) throw firstSyntaxError;
   throw new SyntaxError("No parseable JSON candidate found in payload");
 }
@@ -1876,15 +2113,25 @@ export async function generateStory(params: {
       secondary_echo: z.string().nullable().optional()
     })
     .passthrough();
+  const stageImageDirectiveSchema = partialImageDirectiveSchema.extend({
+    spread: z.number().int().min(1).max(totalSpreads)
+  });
   const segmentSchema = z
     .object({
       scenes: z.array(stageSceneSchema).min(1),
-      scene_summaries: z.array(storySceneSummarySchema).optional()
+      scene_summaries: z.array(storySceneSummarySchema).optional(),
+      image_directives: z.array(stageImageDirectiveSchema).optional()
     })
     .strict();
   type PlanOutput = z.infer<typeof planSchema>;
   type SegmentOutput = z.infer<typeof segmentSchema>;
-  type StageName = "plan" | "write_1_4" | "write_5_8" | "write_9_12" | "boundary_repair";
+  type StageName =
+    | "plan"
+    | "write_1_4"
+    | "write_5_8"
+    | "write_9_12"
+    | "density_repair"
+    | "boundary_repair";
 
   const targetRangeForSpread = (spread: number) => {
     const min = densityProfile.minWordsPerSpread;
@@ -1904,7 +2151,13 @@ export async function generateStory(params: {
   };
 
   const emitStageLog = (
-    event: "PLAN_OK" | "WRITE_1_4_OK" | "WRITE_5_8_OK" | "WRITE_9_12_OK" | "BOUNDARY_REPAIR_OK",
+    event:
+      | "PLAN_OK"
+      | "WRITE_1_4_OK"
+      | "WRITE_5_8_OK"
+      | "WRITE_9_12_OK"
+      | "DENSITY_REPAIR_OK"
+      | "BOUNDARY_REPAIR_OK",
     extra: Record<string, unknown> = {}
   ) => {
     console.log(
@@ -2097,26 +2350,105 @@ export async function generateStory(params: {
     const spreadSet = new Set(spreads);
     const candidates = parseJsonCandidates(raw);
     let lastIssue: unknown = null;
+    const salvageSegmentScenes = (value: unknown) => {
+      const sourceScenes = Array.isArray(value) ? value : [];
+      return sourceScenes
+        .filter((scene) => {
+          const spread = Number((scene as Record<string, unknown>)?.spread);
+          return spreadSet.has(spread);
+        })
+        .map((scene) => {
+          const record = scene as Record<string, unknown>;
+          const spread = Number(record.spread);
+          const rawBlocks = Array.isArray(record.blocks)
+            ? record.blocks.map((block) => normalizeWhitespace(String(block ?? ""))).filter(Boolean)
+            : [];
+          const mergedText = rawBlocks.length ? joinSceneBlocks(rawBlocks) : "";
+          const blocks = mergedText
+            ? salvageSceneBlocksForSchema(splitTextIntoSceneBlocks(mergedText, spread), spread)
+            : salvageSceneBlocksForSchema(rawBlocks, spread);
+          return {
+            ...record,
+            spread,
+            beat_tag:
+              typeof record.beat_tag === "string" && record.beat_tag
+                ? record.beat_tag
+                : expectedBeatTagForSpread(spread),
+            secondary_echo: "secondary_echo" in record ? record.secondary_echo : null,
+            blocks
+          };
+        });
+    };
+    const parsePartialStorySegmentPayload = (payload: Record<string, unknown>) => {
+      const pages = Array.isArray(payload.pages) ? payload.pages : [];
+      const scenes =
+        Array.isArray(payload.scenes) && payload.scenes.length
+          ? salvageSegmentScenes(payload.scenes)
+          : salvageSegmentScenes(
+              pages.map((page) => ({
+                spread: (page as Record<string, unknown>).page ?? (page as Record<string, unknown>).spread,
+                beat_tag: (page as Record<string, unknown>).beat_tag,
+                text: (page as Record<string, unknown>).text,
+                secondary_echo: (page as Record<string, unknown>).secondary_echo
+              }))
+            );
+      return segmentSchema.parse({
+        scenes,
+        scene_summaries: Array.isArray(payload.scene_summaries)
+          ? payload.scene_summaries.filter((summary) =>
+              spreadSet.has(Number((summary as Record<string, unknown>).spread))
+            )
+          : Array.isArray(payload.page_summaries)
+          ? payload.page_summaries
+              .filter((summary) => spreadSet.has(Number((summary as Record<string, unknown>).page)))
+              .map((summary) => ({
+                ...(summary as Record<string, unknown>),
+                spread: Number((summary as Record<string, unknown>).page)
+              }))
+          : undefined,
+        image_directives: Array.isArray(payload.image_directives)
+          ? payload.image_directives.filter((directive) =>
+              spreadSet.has(Number((directive as Record<string, unknown>).spread))
+            )
+          : undefined
+      });
+    };
     for (const candidate of candidates) {
       try {
         const payload = candidate.parsed;
         if (payload && typeof payload === "object" && (payload as Record<string, unknown>).type === "STORY_JSON_V3") {
-          const story = storyOutputV3Schema.parse(stripCompatMirrorsFromV3Candidate(payload));
-          return segmentSchema.parse({
-            scenes: story.scenes.filter((scene) => spreadSet.has(scene.spread)),
-            scene_summaries: story.scene_summaries.filter((summary) => spreadSet.has(summary.spread))
-          });
+          try {
+            const story = parseV3CandidateWithSchemaSalvage(stripCompatMirrorsFromV3Candidate(payload));
+            return segmentSchema.parse({
+              scenes: story.scenes.filter((scene: (typeof story.scenes)[number]) => spreadSet.has(scene.spread)),
+              scene_summaries: story.scene_summaries.filter(
+                (summary: (typeof story.scene_summaries)[number]) => spreadSet.has(summary.spread)
+              ),
+              image_directives: Array.isArray(story.image_directives)
+                ? story.image_directives.filter((directive: CanonicalImageDirective) =>
+                    spreadSet.has(directive.spread)
+                  )
+                : undefined
+            });
+          } catch {
+            return parsePartialStorySegmentPayload(payload as Record<string, unknown>);
+          }
         }
         if (Array.isArray(payload)) {
-          return segmentSchema.parse({ scenes: payload });
+          return segmentSchema.parse({ scenes: salvageSegmentScenes(payload) });
         }
         const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
-        const scenes = Array.isArray(record.scenes) ? record.scenes : [];
+        const scenes = salvageSegmentScenes(Array.isArray(record.scenes) ? record.scenes : []);
         return segmentSchema.parse({
-          scenes: scenes.filter((scene) => spreadSet.has(Number((scene as Record<string, unknown>).spread))),
+          scenes,
           scene_summaries: Array.isArray(record.scene_summaries)
             ? record.scene_summaries.filter((summary) =>
                 spreadSet.has(Number((summary as Record<string, unknown>).spread))
+              )
+            : undefined,
+          image_directives: Array.isArray(record.image_directives)
+            ? record.image_directives.filter((directive) =>
+                spreadSet.has(Number((directive as Record<string, unknown>).spread))
               )
             : undefined
         });
@@ -2216,6 +2548,72 @@ export async function generateStory(params: {
     return scenes.sort((left, right) => left.spread - right.spread);
   };
 
+  const normalizeSegmentDirectives = (
+    segment: SegmentOutput,
+    spreads: number[],
+    plan: PlanOutput,
+    params?: {
+      existingDirectivesBySpread?: Map<number, CanonicalImageDirective>;
+      preserveVisualLocksOnly?: boolean;
+    }
+  ): CanonicalImageDirective[] =>
+    spreads.map((spread) => {
+      const summary = plan.scene_summaries.find((item) => item.spread === spread);
+      if (!summary) {
+        throw new Error(`MISSING_SPREAD_${spread}`);
+      }
+      const scene = segment.scenes.find((item) => item.spread === spread);
+      const candidate = Array.isArray(segment.image_directives)
+        ? segment.image_directives.find((item) => item.spread === spread)
+        : undefined;
+      const existingDirective =
+        candidate ??
+        (params?.preserveVisualLocksOnly
+          ? preserveVisualDirectiveLocks(params.existingDirectivesBySpread?.get(spread))
+          : params?.existingDirectivesBySpread?.get(spread));
+      return buildCanonicalImageDirective({
+        spread,
+        beatTag: summary.beat_tag,
+        shortSummary: summary.short_summary,
+        mustInclude: summary.must_include,
+        sceneText: scene
+          ? Array.isArray(scene.blocks)
+            ? joinSceneBlocks(scene.blocks.map((block) => normalizeWhitespace(String(block ?? ""))).filter(Boolean))
+            : typeof scene.text === "string"
+            ? scene.text
+            : ""
+          : "",
+        context: directiveContext,
+        existing: existingDirective
+      });
+    });
+
+  const resolveFinalImageDirectives = (
+    plan: PlanOutput,
+    scenesBySpread: Map<number, z.infer<typeof storySceneSchema>>,
+    imageDirectivesBySpread: Map<number, CanonicalImageDirective>
+  ) => {
+    const missingSpreads: number[] = [];
+    const directives = plan.scene_summaries.map((summary) => {
+      const scene = scenesBySpread.get(summary.spread);
+      const existing = imageDirectivesBySpread.get(summary.spread);
+      if (!existing) missingSpreads.push(summary.spread);
+      return buildCanonicalImageDirective({
+        spread: summary.spread,
+        beatTag: summary.beat_tag,
+        shortSummary: summary.short_summary,
+        mustInclude: summary.must_include,
+        sceneText: scene ? joinSceneBlocks(scene.blocks) : "",
+        context: directiveContext,
+        existing
+      });
+    });
+    return {
+      directives,
+      missingSpreads
+    };
+  };
+
   const buildPlanPromptText = () => {
     const targetRanges = Array.from({ length: totalSpreads }, (_, index) => {
       const spread = index + 1;
@@ -2233,6 +2631,10 @@ export async function generateStory(params: {
       "For ages 3-6, plan for full, written spreads rather than airy cinematic fragments.",
       "Spreads 1-6 must be especially dense enough to support 4 to 5 substantial blocks when written.",
       "Do not create any spread plan that would naturally lead to fewer than 110 words once written, except spread 12 which may close a little lower while staying emotionally complete.",
+      "Plan at least 3 meaningful encounters beyond the hero's default companion across the book.",
+      "Do not keep the cast limited to HERO plus the default companion/pet for all 12 spreads.",
+      "Include at least one encounter before spread 4, one during spreads 5-8, and one after spread 8.",
+      "Encounters can be helper figures, guardians, creatures, rivals, witnesses, or families, but they must create a visible interaction or decision on the spread.",
       "Target ranges:",
       targetRanges,
       "JSON shape:",
@@ -2263,6 +2665,7 @@ export async function generateStory(params: {
       "Return strict JSON only.",
       "Write only the requested spreads.",
       `Requested spreads: ${spreads.join(", ")}`,
+      "Return image_directives for the same spreads in the same JSON payload.",
       "Each scene must contain 3 to 6 short narrative blocks.",
       "Each block must stay in-world, with 1 to 2 sentences, concrete and non-meta.",
       "Meet the requested word range for every spread before returning JSON.",
@@ -2274,12 +2677,16 @@ export async function generateStory(params: {
       "Before returning JSON, self-check each requested spread and expand any spread that still feels below target density.",
       "Do not summarize. Do not compress. Do not skip setup, challenge, or consequence beats inside a spread.",
       "Do not add any extra spreads.",
+      "Keep the plan's encounter cadence alive on the page: do not collapse the cast into only the hero plus the default companion.",
+      "When a spread introduces a helper, creature, guide, rival, or witness, show that encounter physically on-page and let it change the situation.",
+      "Each image directive must stay visual and deterministic: subject, setting, visible_action, visible_emotion, required_props, continuity, composition, lighting, palette_words, avoid.",
+      "Use shown emotion and physical action only. No abstract prose.",
       "Previous validated scenes for continuity:",
       JSON.stringify(previousSceneJson, null, 2),
       "Plan excerpts to write now:",
       summaries,
       "JSON shape:",
-      '{"scenes":[{"spread":1,"beat_tag":"intro","blocks":["...","...","..."],"secondary_echo":null}]}'
+      '{"scenes":[{"spread":1,"beat_tag":"intro","blocks":["...","...","..."],"secondary_echo":null}],"image_directives":[{"spread":1,"subject":"...","setting":"...","visible_action":"...","visible_emotion":"...","required_props":["HERO"],"continuity":{"hero_markers":"...","recurring_object":"..."},"composition":"...","lighting":"...","palette_words":["...","...","..."],"avoid":["...","...","...","...","..."]}]}'
     ].join("\n\n");
   };
 
@@ -2307,10 +2714,12 @@ export async function generateStory(params: {
       "Return strict JSON only.",
       `Repair only these spreads: ${targetSpreads.join(", ")}`,
       "Keep all other spreads unchanged.",
+      "Return repaired image_directives for the same spreads in the same JSON payload.",
       "Preserve or improve density. Do not shorten the selected spreads.",
       "Each repaired spread must be at least as dense as its current version.",
       "If a target spread is under target, expand it. Never compress it.",
       "If a target spread is already strong, keep its narrative substance and only adjust the exact weak point.",
+      "If a spread now includes a character or encounter beat, the repaired image directive must reflect that current spread and not an older scene state.",
       "Self-check each repaired spread against its target range before returning JSON.",
       "Keep the current narrative substance and add only what is needed to reach density, clarity, and transition quality.",
       "Focus on the transitions around spreads 5 and 9 and the ending quality on spread 12.",
@@ -2319,7 +2728,48 @@ export async function generateStory(params: {
       "Plan constraints:",
       JSON.stringify(planSlices, null, 2),
       "JSON shape:",
-      '{"scenes":[{"spread":5,"beat_tag":"challenge","blocks":["...","...","..."],"secondary_echo":null}]}'
+      '{"scenes":[{"spread":5,"beat_tag":"challenge","blocks":["...","...","..."],"secondary_echo":null}],"image_directives":[{"spread":5,"subject":"...","setting":"...","visible_action":"...","visible_emotion":"...","required_props":["HERO"],"continuity":{"hero_markers":"...","recurring_object":"..."},"composition":"...","lighting":"...","palette_words":["...","...","..."],"avoid":["...","...","...","...","..."]}]}'
+    ].join("\n\n");
+  };
+
+  const buildDensityRepairPromptText = (
+    plan: PlanOutput,
+    currentStory: StoryOutput,
+    targetSpreads: number[]
+  ) => {
+    const targetSet = new Set(targetSpreads);
+    const currentScenes = currentStory.scenes
+      .filter((scene) => targetSet.has(scene.spread))
+      .map((scene) => ({ spread: scene.spread, beat_tag: scene.beat_tag, blocks: scene.blocks }));
+    const planSlices = plan.scene_summaries
+      .filter((summary) => targetSet.has(summary.spread))
+      .map((summary) => ({
+        spread: summary.spread,
+        beat_tag: summary.beat_tag,
+        short_summary: summary.short_summary,
+        must_include: summary.must_include,
+        target_word_range: summary.target_word_range
+      }));
+    return [
+      basePrompt.user,
+      "### density_repair ###",
+      "Return strict JSON only.",
+      `Repair only these spreads: ${targetSpreads.join(", ")}`,
+      "Keep all other spreads unchanged.",
+      "Return repaired image_directives for the same spreads in the same JSON payload.",
+      "Your only goal is density and completeness on the selected spreads.",
+      "Do not compress. Do not summarize. Do not remove existing events or imagery.",
+      "Each repaired spread must keep 3 to 6 blocks and be at least as dense as the current version.",
+      "Expand thin spreads with concrete action, sensory detail, immediate consequence, and emotional progression already implied by the current text and the plan.",
+      "If the repaired scene changes the visible action or encounter, update the image directive to match the repaired scene exactly.",
+      "Do not add meta text, directives, or generic filler.",
+      "Self-check each repaired spread against its target range before returning JSON.",
+      "Current target spreads:",
+      JSON.stringify(currentScenes, null, 2),
+      "Plan constraints:",
+      JSON.stringify(planSlices, null, 2),
+      "JSON shape:",
+      '{"scenes":[{"spread":3,"beat_tag":"explore","blocks":["...","...","..."],"secondary_echo":null}],"image_directives":[{"spread":3,"subject":"...","setting":"...","visible_action":"...","visible_emotion":"...","required_props":["HERO"],"continuity":{"hero_markers":"...","recurring_object":"..."},"composition":"...","lighting":"...","palette_words":["...","...","..."],"avoid":["...","...","...","...","..."]}]}'
     ].join("\n\n");
   };
 
@@ -2343,11 +2793,108 @@ export async function generateStory(params: {
       )
     ).sort((left, right) => left - right);
 
-  const shouldRunBoundaryRepair = (
+  const collectStageDensityRepairSpreads = () =>
+    Array.from(
+      new Set(
+        warnings
+          .filter(
+            (warning) =>
+              (warning.code === "WORD_RANGE_HARD" || warning.code === "WORD_RANGE_SOFT") &&
+              typeof warning.spread === "number"
+          )
+          .map((warning) => warning.spread as number)
+          .filter((spread) => spread >= 1 && spread <= totalSpreads)
+      )
+    ).sort((left, right) => left - right);
+
+  const isBoundaryRepairSpread = (spread: number) => [5, 7, 9, 11, 12].includes(spread);
+
+  const finalStorageSchema = createStoryOutputSchema({
+    totalSpreads,
+    physicalPages,
+    climaxSpreadsCount: 2
+  });
+  const directiveContext = createImageDirectiveContextFromInput(params.generationInput);
+  const imageDirectivesRequired =
+    env.IMAGE_DIRECTIVES_REQUIRED &&
+    env.NODE_ENV === "production" &&
+    !env.ODYSSEY_SIM_MODE &&
+    !env.AI_SIM_MODE;
+
+  const collectStorageBoundaryRepairSpreads = (story: StoryOutput) => {
+    const parseResult = finalStorageSchema.safeParse(story);
+    if (parseResult.success) return [] as number[];
+    const spreads = new Set<number>();
+    for (const issue of parseResult.error.issues) {
+      const message = String(issue.message ?? "");
+      if (!/scene\s+\d+\s+words outside hard window/i.test(message)) continue;
+      const match = message.match(/scene\s+(\d+)/i);
+      if (!match) continue;
+      const spread = Number(match[1]);
+      if (!Number.isFinite(spread) || spread < 1 || spread > totalSpreads) continue;
+      if (!isBoundaryRepairSpread(spread)) continue;
+      spreads.add(spread);
+      warnings.push(
+        buildWarning(
+          "final_validation",
+          "STORAGE_WORD_RANGE_HARD",
+          message,
+          spread
+        )
+      );
+    }
+    return Array.from(spreads).sort((left, right) => left - right);
+  };
+
+  const collectStorageDensityRepairSpreads = (story: StoryOutput) => {
+    const parseResult = finalStorageSchema.safeParse(story);
+    if (parseResult.success) return [] as number[];
+    const spreads = new Set<number>();
+    for (const issue of parseResult.error.issues) {
+      const message = String(issue.message ?? "");
+      if (!/scene\s+\d+\s+words outside hard window/i.test(message)) continue;
+      const match = message.match(/scene\s+(\d+)/i);
+      if (!match) continue;
+      const spread = Number(match[1]);
+      if (!Number.isFinite(spread) || spread < 1 || spread > totalSpreads) continue;
+      spreads.add(spread);
+      warnings.push(buildWarning("final_validation", "STORAGE_WORD_RANGE_HARD", message, spread));
+    }
+    return Array.from(spreads).sort((left, right) => left - right);
+  };
+
+  const shouldRunDensityRepair = (
     validation: ReturnType<typeof validateStoryEngineV2>,
-    stageRepairSpreads: number[]
+    stageRepairSpreads: number[],
+    storageRepairSpreads: number[]
   ) =>
     stageRepairSpreads.length > 0 ||
+    storageRepairSpreads.length > 0 ||
+    validation.underMinPages.length > 0 ||
+    validation.overMaxPages.length > 0;
+
+  const targetSpreadsForDensityRepair = (
+    validation: ReturnType<typeof validateStoryEngineV2>,
+    stageRepairSpreads: number[],
+    storageRepairSpreads: number[]
+  ) => {
+    const spreads = new Set<number>([...stageRepairSpreads, ...storageRepairSpreads]);
+    for (const page of validation.underMinPages) {
+      if (page >= 1 && page <= totalSpreads) spreads.add(page);
+    }
+    for (const page of validation.overMaxPages) {
+      if (page >= 1 && page <= totalSpreads) spreads.add(page);
+    }
+    return Array.from(spreads).sort((left, right) => left - right);
+  };
+
+  const shouldRunBoundaryRepair = (
+    validation: ReturnType<typeof validateStoryEngineV2>,
+    stageRepairSpreads: number[],
+    storageRepairSpreads: number[]
+  ) =>
+    stageRepairSpreads.length > 0 ||
+    storageRepairSpreads.length > 0 ||
     validation.underMinPages.length > 0 ||
     validation.overMaxPages.length > 0 ||
     (validation.warnings ?? []).some(
@@ -2356,14 +2903,21 @@ export async function generateStory(params: {
 
   const targetSpreadsForBoundaryRepair = (
     validation: ReturnType<typeof validateStoryEngineV2>,
-    stageRepairSpreads: number[]
+    stageRepairSpreads: number[],
+    storageRepairSpreads: number[]
   ) => {
-    const spreads = new Set<number>([5, 9, 12, ...stageRepairSpreads]);
-    for (const page of validation.underMinPages) spreads.add(page);
-    for (const page of validation.overMaxPages) spreads.add(page);
+    const spreads = new Set<number>(
+      [5, 7, 9, 11, 12, ...stageRepairSpreads, ...storageRepairSpreads].filter(isBoundaryRepairSpread)
+    );
+    for (const page of validation.underMinPages) {
+      if (isBoundaryRepairSpread(page)) spreads.add(page);
+    }
+    for (const page of validation.overMaxPages) {
+      if (isBoundaryRepairSpread(page)) spreads.add(page);
+    }
     for (const message of validation.warnings ?? []) {
       for (const spread of extractSpreadNumbersFromText(message)) {
-        if (spread >= 1 && spread <= totalSpreads) spreads.add(spread);
+        if (spread >= 1 && spread <= totalSpreads && isBoundaryRepairSpread(spread)) spreads.add(spread);
       }
     }
     return Array.from(spreads).sort((left, right) => left - right);
@@ -2371,23 +2925,41 @@ export async function generateStory(params: {
 
   const sceneWordCount = (scene: z.infer<typeof storySceneSchema>) => countWords(joinSceneBlocks(scene.blocks));
 
+  const wordDistanceToTargetRange = (
+    words: number,
+    targetRange: { min: number; max: number }
+  ) => {
+    if (words < targetRange.min) return targetRange.min - words;
+    if (words > targetRange.max) return words - targetRange.max;
+    return 0;
+  };
+
   const mergeBoundaryRepairScenes = (
     currentScenesBySpread: Map<number, z.infer<typeof storySceneSchema>>,
     repairedScenes: z.infer<typeof storySceneSchema>[],
     plan: PlanOutput
   ) => {
+    const acceptedSpreads = new Set<number>();
     for (const repairedScene of repairedScenes) {
       const currentScene = currentScenesBySpread.get(repairedScene.spread);
       const planSummary = plan.scene_summaries.find((summary) => summary.spread === repairedScene.spread);
       if (!currentScene || !planSummary) {
         currentScenesBySpread.set(repairedScene.spread, repairedScene);
+        acceptedSpreads.add(repairedScene.spread);
         continue;
       }
       const currentWords = sceneWordCount(currentScene);
       const repairedWords = sceneWordCount(repairedScene);
-      const targetMin = planSummary.target_word_range.min;
+      const targetRange = planSummary.target_word_range;
+      const targetMin = targetRange.min;
       const currentNearTargetFloor = Math.max(1, targetMin - hardWordTolerance);
+      const currentDistance = wordDistanceToTargetRange(currentWords, targetRange);
+      const repairedDistance = wordDistanceToTargetRange(repairedWords, targetRange);
       if (repairedWords < currentWords) {
+        currentScenesBySpread.set(repairedScene.spread, currentScene);
+        continue;
+      }
+      if (repairedDistance > currentDistance) {
         currentScenesBySpread.set(repairedScene.spread, currentScene);
         continue;
       }
@@ -2396,12 +2968,46 @@ export async function generateStory(params: {
         continue;
       }
       currentScenesBySpread.set(repairedScene.spread, repairedScene);
+      acceptedSpreads.add(repairedScene.spread);
     }
+    return acceptedSpreads;
   };
+
+  const mergeDensityRepairScenes = (
+    currentScenesBySpread: Map<number, z.infer<typeof storySceneSchema>>,
+    repairedScenes: z.infer<typeof storySceneSchema>[],
+    plan: PlanOutput
+  ) => {
+    const acceptedSpreads = new Set<number>();
+    for (const repairedScene of repairedScenes) {
+      const currentScene = currentScenesBySpread.get(repairedScene.spread);
+      const planSummary = plan.scene_summaries.find((summary) => summary.spread === repairedScene.spread);
+      if (!currentScene || !planSummary) {
+        currentScenesBySpread.set(repairedScene.spread, repairedScene);
+        acceptedSpreads.add(repairedScene.spread);
+        continue;
+      }
+      const currentWords = sceneWordCount(currentScene);
+      const repairedWords = sceneWordCount(repairedScene);
+      const targetRange = planSummary.target_word_range;
+      const targetMin = targetRange.min;
+      const currentDistance = wordDistanceToTargetRange(currentWords, targetRange);
+      const repairedDistance = wordDistanceToTargetRange(repairedWords, targetRange);
+      if (repairedWords < currentWords) continue;
+      if (repairedDistance > currentDistance) continue;
+      if (currentWords >= targetMin && repairedWords < targetMin) continue;
+      currentScenesBySpread.set(repairedScene.spread, repairedScene);
+      acceptedSpreads.add(repairedScene.spread);
+    }
+    return acceptedSpreads;
+  };
+
+  let visualCoherenceLogged = false;
 
   const buildFinalStory = (
     plan: PlanOutput,
-    scenesBySpread: Map<number, z.infer<typeof storySceneSchema>>
+    scenesBySpread: Map<number, z.infer<typeof storySceneSchema>>,
+    imageDirectivesBySpread: Map<number, CanonicalImageDirective>
   ): StoryOutput => {
     const scenes = Array.from({ length: totalSpreads }, (_, index) => {
       const spread = index + 1;
@@ -2411,7 +3017,21 @@ export async function generateStory(params: {
       }
       return scene;
     });
-    const finalCandidate = {
+    const finalImageDirectives = resolveFinalImageDirectives(plan, scenesBySpread, imageDirectivesBySpread);
+    const imageDirectiveValidation = validateImageDirectives(finalImageDirectives.directives);
+    if (!imageDirectiveValidation.ok) {
+      if (imageDirectivesRequired) {
+        throw new Error(`FAILED_QUALITY_IMAGE_DIRECTIVES: ${imageDirectiveValidation.errors.join("; ")}`);
+      }
+      console.warn(
+        JSON.stringify({
+          event: "IMAGE_DIRECTIVES_MISSING_FALLBACK",
+          ...traceContext,
+          reason: imageDirectiveValidation.errors.join("; ")
+        })
+      );
+    }
+    const finalCandidateBase = {
       type: "STORY_JSON_V3" as const,
       title: resolveStoryTitle({
         candidate: plan.title,
@@ -2448,11 +3068,40 @@ export async function generateStory(params: {
           must_include: summary.must_include
         })
       ),
+      ...(imageDirectiveValidation.ok
+        ? { image_directives: imageDirectiveValidation.directives }
+        : {}),
       safety: {
         content_filter_strict: params.generationInput.safety.contentFilterStrict,
         hallucination_guard: params.generationInput.safety.hallucinationGuard,
         notes: "final"
       }
+    };
+    const visualCoherence = buildVisualCoherence({
+      orderId: traceContext.orderId,
+      story: finalCandidateBase,
+      ageMode: params.generationInput.aging.mode,
+      universeCategory: params.generationInput.narrative.universeCategory,
+      narrativeArchetype: params.generationInput.narrative.archetype,
+      heroName: params.generationInput.child.name,
+      heroAuraColor: params.generationInput.symbolism.auraColor,
+      heroMagicSymbol: params.generationInput.symbolism.magicSymbol
+    });
+    if (!visualCoherenceLogged) {
+      console.log(
+        JSON.stringify({
+          event: "VISUAL_COHERENCE_READY",
+          ...traceContext,
+          style_id: visualCoherence.style_id,
+          seed_base: visualCoherence.seed_base,
+          palette_words: visualCoherence.base_palette_words
+        })
+      );
+      visualCoherenceLogged = true;
+    }
+    const finalCandidate = {
+      ...finalCandidateBase,
+      visual_coherence: visualCoherence
     };
     return normalizeStoryOutput(withCompatMirrorsV3(storyOutputV3Schema.parse(finalCandidate)));
   };
@@ -2460,6 +3109,7 @@ export async function generateStory(params: {
   if (env.ODYSSEY_SIM_MODE && env.LLM_PROVIDER === "mock" && !params.llm) {
     const simPlan = buildPlanFallback();
     const simScenes = new Map<number, z.infer<typeof storySceneSchema>>();
+    const simImageDirectives = new Map<number, CanonicalImageDirective>();
     for (const summary of simPlan.scene_summaries) {
       const text = `${params.generationInput.child.name} observe ${summary.short_summary.toLowerCase()} et avance avec un geste simple. ${params.generationInput.inclusion.companionName} reste proche et le monde garde un repere clair. ${params.generationInput.anchors.comfortObject.name} accompagne ce passage sans bruit. ${summary.spread === 12 ? "Une autre aube laisse encore quelque chose a apprendre." : "Le prochain pas reste possible."}`;
       simScenes.set(
@@ -2471,8 +3121,19 @@ export async function generateStory(params: {
           secondary_echo: null
         })
       );
+      simImageDirectives.set(
+        summary.spread,
+        buildCanonicalImageDirective({
+          spread: summary.spread,
+          beatTag: summary.beat_tag,
+          shortSummary: summary.short_summary,
+          mustInclude: summary.must_include,
+          sceneText: text,
+          context: directiveContext
+        })
+      );
     }
-    const simStory = buildFinalStory(simPlan, simScenes);
+    const simStory = buildFinalStory(simPlan, simScenes, simImageDirectives);
     attachStoryWarnings(simStory as unknown as object, []);
     attachStoryGenerationDebug(
       simStory as unknown as object,
@@ -2494,6 +3155,7 @@ export async function generateStory(params: {
     emitStageLog("PLAN_OK", { spreads: plan.scene_summaries.length });
 
     const scenesBySpread = new Map<number, z.infer<typeof storySceneSchema>>();
+    const imageDirectivesBySpread = new Map<number, CanonicalImageDirective>();
     const writeStages: Array<{
       stage: "write_1_4" | "write_5_8" | "write_9_12";
       spreads: number[];
@@ -2511,28 +3173,76 @@ export async function generateStory(params: {
       );
       finalPromptMeta = response.promptMeta;
       const normalizedScenes = normalizeSegmentScenes(writeStage.stage, response.parsed, writeStage.spreads, plan);
+      const normalizedDirectives = normalizeSegmentDirectives(response.parsed, writeStage.spreads, plan);
       for (const scene of normalizedScenes) scenesBySpread.set(scene.spread, scene);
+      for (const directive of normalizedDirectives) imageDirectivesBySpread.set(directive.spread, directive);
       emitStageLog(writeStage.okEvent, { spreads: writeStage.spreads });
     }
 
-    let finalStory = buildFinalStory(plan, scenesBySpread);
+    let finalStory = buildFinalStory(plan, scenesBySpread, imageDirectivesBySpread);
     let validation = validateStoryEngineV2(
       normalizeRepeatedPassionLabels(normalizeRepeatedFearLabel(finalStory, params.generationInput), params.generationInput),
       params.generationInput
     );
-    const stageRepairSpreads = collectStageBoundaryRepairSpreads();
+    const stageDensitySpreads = collectStageDensityRepairSpreads();
+    const storageDensitySpreads = collectStorageDensityRepairSpreads(finalStory);
     warnings.push(...toStoryWarnings(validation));
 
-    if (shouldRunBoundaryRepair(validation, stageRepairSpreads)) {
-      const targetSpreads = targetSpreadsForBoundaryRepair(validation, stageRepairSpreads);
+    if (shouldRunDensityRepair(validation, stageDensitySpreads, storageDensitySpreads)) {
+      const targetSpreads = targetSpreadsForDensityRepair(validation, stageDensitySpreads, storageDensitySpreads);
+      if (targetSpreads.length > 0) {
+        const densityPrompt = buildDensityRepairPromptText(plan, finalStory, targetSpreads);
+        const response = await callStage("density_repair", densityPrompt, (raw) =>
+          parseSegmentPayload(raw, targetSpreads)
+        );
+        finalPromptMeta = response.promptMeta;
+        const repairedScenes = normalizeSegmentScenes("density_repair", response.parsed, targetSpreads, plan);
+        const repairedDirectives = normalizeSegmentDirectives(response.parsed, targetSpreads, plan, {
+          existingDirectivesBySpread: imageDirectivesBySpread,
+          preserveVisualLocksOnly: true
+        });
+        const acceptedDirectiveSpreads = mergeDensityRepairScenes(scenesBySpread, repairedScenes, plan);
+        for (const directive of repairedDirectives) {
+          if (acceptedDirectiveSpreads.has(directive.spread)) {
+            imageDirectivesBySpread.set(directive.spread, directive);
+          }
+        }
+        finalStory = buildFinalStory(plan, scenesBySpread, imageDirectivesBySpread);
+        validation = validateStoryEngineV2(
+          normalizeRepeatedPassionLabels(
+            normalizeRepeatedFearLabel(finalStory, params.generationInput),
+            params.generationInput
+          ),
+          params.generationInput
+        );
+        warnings.push(...toStoryWarnings(validation));
+        emitStageLog("DENSITY_REPAIR_OK", { spreads: targetSpreads });
+      }
+    }
+
+    const stageRepairSpreads = collectStageBoundaryRepairSpreads();
+    const storageRepairSpreads = collectStorageBoundaryRepairSpreads(finalStory);
+    warnings.push(...toStoryWarnings(validation));
+
+    if (shouldRunBoundaryRepair(validation, stageRepairSpreads, storageRepairSpreads)) {
+      const targetSpreads = targetSpreadsForBoundaryRepair(validation, stageRepairSpreads, storageRepairSpreads);
       const boundaryPrompt = buildBoundaryRepairPromptText(plan, finalStory, targetSpreads);
       const response = await callStage("boundary_repair", boundaryPrompt, (raw) =>
         parseSegmentPayload(raw, targetSpreads)
       );
       finalPromptMeta = response.promptMeta;
       const repairedScenes = normalizeSegmentScenes("boundary_repair", response.parsed, targetSpreads, plan);
-      mergeBoundaryRepairScenes(scenesBySpread, repairedScenes, plan);
-      finalStory = buildFinalStory(plan, scenesBySpread);
+      const repairedDirectives = normalizeSegmentDirectives(response.parsed, targetSpreads, plan, {
+        existingDirectivesBySpread: imageDirectivesBySpread,
+        preserveVisualLocksOnly: true
+      });
+      const acceptedDirectiveSpreads = mergeBoundaryRepairScenes(scenesBySpread, repairedScenes, plan);
+      for (const directive of repairedDirectives) {
+        if (acceptedDirectiveSpreads.has(directive.spread)) {
+          imageDirectivesBySpread.set(directive.spread, directive);
+        }
+      }
+      finalStory = buildFinalStory(plan, scenesBySpread, imageDirectivesBySpread);
       validation = validateStoryEngineV2(
         normalizeRepeatedPassionLabels(
           normalizeRepeatedFearLabel(finalStory, params.generationInput),
@@ -2540,6 +3250,7 @@ export async function generateStory(params: {
         ),
         params.generationInput
       );
+      collectStorageBoundaryRepairSpreads(finalStory);
       warnings.push(...toStoryWarnings(validation));
       if (!validation.ok) {
         throw attachStoryCandidateToError(
@@ -2570,6 +3281,63 @@ export async function generateStory(params: {
         })
       );
     }
+
+    const finalStorageParse = finalStorageSchema.safeParse(finalStory);
+    if (!finalStorageParse.success) {
+      const message = finalStorageParse.error.issues.map((issue) => String(issue.message ?? "")).join("; ");
+      const storageError = new Error(message || "FINAL_STORY_STORAGE_INVALID");
+      (storageError as any).code = "FINAL_STORY_STORAGE_INVALID";
+      throw attachStoryCandidateToError(
+        storageError,
+        finalStory,
+        {
+          errors: finalStorageParse.error.issues.map((issue) => String(issue.message ?? "")),
+          underMinPages: [],
+          overMaxPages: [],
+          depthIssues: []
+        },
+        buildStoryGenerationDebugSnapshot({
+          attempt: 0,
+          promptMeta: finalPromptMeta,
+          rawText: rawStageOutputs.join("\n\n"),
+          parsed: parsedStageOutputs
+        })
+      );
+    }
+
+    const finalDirectiveValidation = validateImageDirectives(finalStory);
+    const missingDirectiveSpreads = Array.from({ length: totalSpreads }, (_, index) => index + 1).filter(
+      (spread) => !imageDirectivesBySpread.has(spread)
+    );
+    if (!finalDirectiveValidation.ok) {
+      if (imageDirectivesRequired) {
+        throw new Error(`FAILED_QUALITY_IMAGE_DIRECTIVES: ${finalDirectiveValidation.errors.join("; ")}`);
+      }
+      console.warn(
+        JSON.stringify({
+          event: "IMAGE_DIRECTIVES_MISSING_FALLBACK",
+          ...traceContext,
+          reason: finalDirectiveValidation.errors.join("; ")
+        })
+      );
+    } else if (missingDirectiveSpreads.length > 0) {
+      console.warn(
+        JSON.stringify({
+          event: "IMAGE_DIRECTIVES_MISSING_FALLBACK",
+          ...traceContext,
+          reason: `missing_spreads:${missingDirectiveSpreads.join(",")}`
+        })
+      );
+    }
+    console.log(
+      JSON.stringify({
+        event: "IMAGE_DIRECTIVES_STATUS",
+        ...traceContext,
+        present: finalDirectiveValidation.ok,
+        source: missingDirectiveSpreads.length === 0 && finalDirectiveValidation.ok ? "llm" : "deterministic_fallback",
+        count: finalDirectiveValidation.directives.length
+      })
+    );
 
     attachStoryWarnings(finalStory as unknown as object, warnings);
     attachStoryGenerationDebug(

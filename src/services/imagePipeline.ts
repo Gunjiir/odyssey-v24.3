@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { createHash } from "node:crypto";
 import { prisma } from "../infra/prisma.js";
 import { env } from "../infra/env.js";
 import { createIdentityProvider, createSceneryProvider } from "../providers/image/imageProvider.js";
@@ -17,6 +18,17 @@ import { buildCameraPlan, type CameraFrame } from "../domain/variation/cameraPla
 import type { AgeMode } from "../domain/variation/types.js";
 import { OPS_TIMEOUTS } from "../domain/ops/timeouts.js";
 import { STORY_IMAGE_PAGES_TOTAL } from "../config/imagePlan.js";
+import {
+  createImageDirectiveContextFromStory,
+  getSpreadDirective,
+  type CanonicalImageDirective,
+  type ImagePromptSource
+} from "../domain/generation/imageDirectives.js";
+import {
+  ensurePromptCoherence,
+  resolveStoryVisualCoherence,
+  type VisualCoherence
+} from "../domain/generation/visualCoherence.js";
 
 type PageData = {
   pageNumber: number;
@@ -25,6 +37,8 @@ type PageData = {
   externalChallenge?: string | null;
   internalChallenge?: string | null;
   text?: string;
+  imageDirective?: CanonicalImageDirective | null;
+  imageDirectiveSource?: ImagePromptSource;
   [key: string]: unknown;
 };
 
@@ -61,6 +75,8 @@ export type GenerateImagesForOrderResult = {
     provider: "replicate" | "disabled";
     refs: string[];
     createdAt: string | null;
+    hero_style_anchor_prompt?: string;
+    hero_style_anchor_hash?: string;
   };
   spreadCheckpoints: SpreadCheckpoint[];
   expectedSpreads: number;
@@ -89,6 +105,10 @@ function createError(code: string, message: string): Error {
 
 function logPipelineTrace(orderId: string, event: string, info?: Record<string, unknown>) {
   console.log(JSON.stringify({ event, orderId, ...(info ?? {}) }));
+}
+
+function hashPromptText(prompt: string): string {
+  return createHash("sha256").update(prompt).digest("hex");
 }
 
 function normalizeBooleanEnv(value: string | undefined): boolean | null {
@@ -146,6 +166,7 @@ function isRetryableImageProviderError(err: unknown): boolean {
 function normalizePages(storyJSON: any): PageData[] {
   const pages = Array.isArray(storyJSON?.pages) ? storyJSON.pages : [];
   const summaries = Array.isArray(storyJSON?.page_summaries) ? storyJSON.page_summaries : [];
+  const directiveContext = createImageDirectiveContextFromStory(storyJSON ?? {});
   const summaryMap = new Map<number, Record<string, unknown>>();
   for (const summary of summaries as any[]) {
     const num = Number(summary?.page);
@@ -154,21 +175,71 @@ function normalizePages(storyJSON: any): PageData[] {
     }
   }
   if (!pages.length && summaries.length) {
-    return (summaries as any[]).map((summary, idx) => ({
-      pageNumber: Number(summary?.page ?? idx + 1),
-      sceneIntent: (summary as any)?.beat_tag ?? null,
-      externalChallenge: null,
-      internalChallenge: null,
-      secondaryCharacters: null
-    })) as PageData[];
+    return (summaries as any[]).map((summary, idx) => {
+      const pageNumber = Number(summary?.page ?? idx + 1);
+      const resolvedDirective =
+        pageNumber >= 1 && pageNumber <= STORY_IMAGE_PAGES_TOTAL
+          ? getSpreadDirective({
+              story: storyJSON ?? {},
+              spreadIndex: pageNumber,
+              context: directiveContext
+            })
+          : null;
+      return {
+        pageNumber,
+        sceneIntent:
+          resolvedDirective?.source === "directive"
+            ? `${resolvedDirective.directive.setting}; ${resolvedDirective.directive.subject}`
+            : (summary as any)?.beat_tag ?? null,
+        externalChallenge:
+          resolvedDirective?.source === "directive"
+            ? `${resolvedDirective.directive.visible_action}. Must include: ${
+                resolvedDirective.directive.required_props.join(", ") || "story continuity only"
+              }.`
+            : null,
+        internalChallenge:
+          resolvedDirective?.source === "directive"
+            ? `Visible emotion: ${resolvedDirective.directive.visible_emotion}. Composition: ${resolvedDirective.directive.composition}. Lighting: ${resolvedDirective.directive.lighting}. Palette: ${resolvedDirective.directive.palette_words.join(", ")}. Avoid: ${resolvedDirective.directive.avoid.join(", ")}.`
+            : null,
+        secondaryCharacters:
+          resolvedDirective?.source === "directive" ? resolvedDirective.directive.required_props : null,
+        imageDirective: resolvedDirective?.source === "directive" ? resolvedDirective.directive : null,
+        imageDirectiveSource: resolvedDirective?.source ?? "legacy_reconstruction"
+      };
+    }) as PageData[];
   }
   return (pages as any[]).map((page: any, idx: number) => {
     const pageNumber = Number(page?.pageNumber ?? page?.page ?? idx + 1);
     const summary = summaryMap.get(pageNumber) ?? {};
+    const resolvedDirective =
+      pageNumber >= 1 && pageNumber <= STORY_IMAGE_PAGES_TOTAL
+        ? getSpreadDirective({
+            story: storyJSON ?? {},
+            spreadIndex: pageNumber,
+            context: directiveContext
+          })
+        : null;
+    if (resolvedDirective?.source === "directive") {
+      return {
+        ...(summary as Record<string, unknown>),
+        ...(page as Record<string, unknown>),
+        pageNumber,
+        sceneIntent: `${resolvedDirective.directive.setting}; ${resolvedDirective.directive.subject}`,
+        externalChallenge: `${resolvedDirective.directive.visible_action}. Must include: ${
+          resolvedDirective.directive.required_props.join(", ") || "story continuity only"
+        }.`,
+        internalChallenge: `Visible emotion: ${resolvedDirective.directive.visible_emotion}. Composition: ${resolvedDirective.directive.composition}. Lighting: ${resolvedDirective.directive.lighting}. Palette: ${resolvedDirective.directive.palette_words.join(", ")}. Avoid: ${resolvedDirective.directive.avoid.join(", ")}.`,
+        secondaryCharacters: resolvedDirective.directive.required_props,
+        imageDirective: resolvedDirective.directive,
+        imageDirectiveSource: resolvedDirective.source
+      } as PageData;
+    }
     return {
       ...(summary as Record<string, unknown>),
       ...(page as Record<string, unknown>),
-      pageNumber
+      pageNumber,
+      imageDirective: null,
+      imageDirectiveSource: "legacy_reconstruction"
     } as PageData;
   });
 }
@@ -185,6 +256,37 @@ function normalizeStringArray(value: unknown): string[] | null {
     .map((item) => (typeof item === "string" ? item.trim() : String(item ?? "").trim()))
     .filter(Boolean);
   return items.length ? items : [];
+}
+
+function buildDirectiveSemanticBlock(page: PageData): string {
+  if (!page.imageDirective) return "";
+  const continuity = [
+    page.imageDirective.continuity.hero_markers
+      ? `Hero markers: ${page.imageDirective.continuity.hero_markers}.`
+      : "",
+    page.imageDirective.continuity.recurring_object
+      ? `Recurring object: ${page.imageDirective.continuity.recurring_object}.`
+      : ""
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return [
+    "CANONICAL SPREAD DIRECTIVE:",
+    `- Subject and setting: ${page.imageDirective.subject}; ${page.imageDirective.setting}.`,
+    `- Visible action: ${page.imageDirective.visible_action}.`,
+    `- Visible emotion: ${page.imageDirective.visible_emotion}.`,
+    page.imageDirective.required_props.length
+      ? `- Must include props: ${page.imageDirective.required_props.join(", ")}.`
+      : "",
+    continuity ? `- Continuity: ${continuity}` : "",
+    `- Composition: ${page.imageDirective.composition}.`,
+    `- Lighting: ${page.imageDirective.lighting}.`,
+    page.imageDirective.avoid.length
+      ? `- Avoid tokens: ${page.imageDirective.avoid.join(", ")}.`
+      : ""
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function toPageData(raw: Record<string, unknown>, pageNumber: number): PageDataShape {
@@ -399,6 +501,8 @@ function withIdentityPack(metadata: Record<string, unknown>, identityPack: {
   provider: "replicate" | "disabled";
   refs: string[];
   createdAt: string | null;
+  hero_style_anchor_prompt?: string;
+  hero_style_anchor_hash?: string;
 }): Record<string, unknown> {
   const assets = asRecord(metadata.assets);
   return {
@@ -445,6 +549,8 @@ function extractExistingIdentityPack(metadata: Record<string, unknown>): {
   provider: "replicate" | "disabled";
   refs: string[];
   createdAt: string | null;
+  hero_style_anchor_prompt?: string;
+  hero_style_anchor_hash?: string;
 } | null {
   const assets = asRecord(metadata.assets);
   const pack = asRecord(assets.identityPack);
@@ -454,11 +560,17 @@ function extractExistingIdentityPack(metadata: Record<string, unknown>): {
   if (!status || !provider) return null;
   const refs = normalizedUniqueUrls(Array.isArray(pack.refs) ? (pack.refs as string[]) : []);
   const createdAt = typeof pack.createdAt === "string" ? pack.createdAt : null;
+  const hero_style_anchor_prompt =
+    typeof pack.hero_style_anchor_prompt === "string" ? pack.hero_style_anchor_prompt : undefined;
+  const hero_style_anchor_hash =
+    typeof pack.hero_style_anchor_hash === "string" ? pack.hero_style_anchor_hash : undefined;
   return {
     status,
     provider,
     refs,
-    createdAt
+    createdAt,
+    ...(hero_style_anchor_prompt ? { hero_style_anchor_prompt } : {}),
+    ...(hero_style_anchor_hash ? { hero_style_anchor_hash } : {})
   };
 }
 
@@ -536,6 +648,7 @@ async function buildComposedPrompt(params: {
   page: PageData;
   pageIndex: number;
   mode: ImageMode;
+  visualCoherence: VisualCoherence;
   styleToken: string;
   universe: string;
   season?: string;
@@ -543,40 +656,56 @@ async function buildComposedPrompt(params: {
   variationPack: ReturnType<typeof buildVariationPack> | null;
   cameraPlan: CameraFrame[] | null;
 }): Promise<string> {
-  const pageData = toPageData(params.page as Record<string, unknown>, params.page.pageNumber);
-  const basePrompt = await generateImagePrompt({
-    pageData: {
-      ...params.page,
-      ...pageData
-    },
-    styleToken: params.styleToken,
-    universe: params.universe,
-    season: params.season,
-    childAvatarRef: params.childAvatarRef
-  });
-  const variationLines: string[] = [];
-  if (params.variationPack) {
-    const setPiece = params.variationPack.setPiecesByPage[params.pageIndex];
-    if (setPiece?.text) {
-      variationLines.push(`Set piece: ${setPiece.text}`);
-      if (Array.isArray(setPiece.visualHints) && setPiece.visualHints.length) {
-        variationLines.push(`Visual hints: ${setPiece.visualHints.join(", ")}.`);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const pageData = toPageData(params.page as Record<string, unknown>, params.page.pageNumber);
+      const basePrompt = await generateImagePrompt({
+        pageData: {
+          ...params.page,
+          ...pageData
+        },
+        styleToken: params.styleToken,
+        universe: params.universe,
+        season: params.season,
+        childAvatarRef: params.childAvatarRef
+      });
+      const variationLines: string[] = [];
+      if (params.variationPack) {
+        const setPiece = params.variationPack.setPiecesByPage[params.pageIndex];
+        if (setPiece?.text) {
+          variationLines.push(`Set piece: ${setPiece.text}`);
+          if (Array.isArray(setPiece.visualHints) && setPiece.visualHints.length) {
+            variationLines.push(`Visual hints: ${setPiece.visualHints.join(", ")}.`);
+          }
+        }
+        const camera = adjustCameraForMode(params.cameraPlan?.[params.pageIndex] ?? null, params.mode);
+        if (camera) {
+          variationLines.push(`Camera: ${camera}.`);
+        }
       }
-    }
-    const camera = adjustCameraForMode(params.cameraPlan?.[params.pageIndex] ?? null, params.mode);
-    if (camera) {
-      variationLines.push(`Camera: ${camera}.`);
+      const enrichedPrompt = variationLines.length ? `${basePrompt} ${variationLines.join(" ")}` : basePrompt;
+      const modePrompt = composeImagePromptWithMode(enrichedPrompt, params.mode);
+      const prompt = ensurePromptCoherence({
+        promptBody: [buildDirectiveSemanticBlock(params.page), modePrompt].filter(Boolean).join("\n\n"),
+        visualCoherence: params.visualCoherence,
+        beatTag: normalizeString((params.page as Record<string, unknown>).beat_tag),
+        requireHeroConsistency: params.mode !== "IDENTITY",
+        requireDirective: Boolean(params.page.imageDirective)
+      });
+      assertNoForbiddenTerms("image.prompt", prompt);
+      return prompt;
+    } catch (error) {
+      lastError = error;
     }
   }
-  const enrichedPrompt = variationLines.length ? `${basePrompt} ${variationLines.join(" ")}` : basePrompt;
-  const prompt = composeImagePromptWithMode(enrichedPrompt, params.mode);
-  assertNoForbiddenTerms("image.prompt", prompt);
-  return prompt;
+  throw lastError ?? new Error("INTERNAL_PROMPT_BUILD_BUG");
 }
 
 async function buildIdentityPack(params: {
   orderId: string;
   sourcePage: PageData;
+  visualCoherence: VisualCoherence;
   styleToken: string;
   universe: string;
   season?: string;
@@ -602,6 +731,8 @@ async function buildIdentityPack(params: {
   provider: "replicate" | "disabled";
   reused: boolean;
   callsIncrement: number;
+  heroStyleAnchorPrompt?: string;
+  heroStyleAnchorHash?: string;
 }> {
   const identityInputRefs = normalizedUniqueUrls([
     ...params.childPhotoUrls,
@@ -639,6 +770,8 @@ async function buildIdentityPack(params: {
       provider: "replicate" | "disabled";
       refs: string[];
       createdAt: string | null;
+      hero_style_anchor_prompt?: string;
+      hero_style_anchor_hash?: string;
     };
     const identityImageUrl = reusableIdentityPack.refs[0];
     const childFaceUrls = normalizedUniqueUrls([identityImageUrl, ...params.childPhotoUrls]);
@@ -655,7 +788,13 @@ async function buildIdentityPack(params: {
       createdAt: reusableIdentityPack.createdAt,
       provider: "replicate",
       reused: true,
-      callsIncrement: 0
+      callsIncrement: 0,
+      ...(reusableIdentityPack.hero_style_anchor_prompt
+        ? { heroStyleAnchorPrompt: reusableIdentityPack.hero_style_anchor_prompt }
+        : {}),
+      ...(reusableIdentityPack.hero_style_anchor_hash
+        ? { heroStyleAnchorHash: reusableIdentityPack.hero_style_anchor_hash }
+        : {})
     };
   }
 
@@ -671,6 +810,7 @@ async function buildIdentityPack(params: {
     page: params.sourcePage,
     pageIndex: Math.max(0, params.sourcePage.pageNumber - 1),
     mode: "IDENTITY",
+    visualCoherence: params.visualCoherence,
     styleToken: params.styleToken,
     universe: params.universe,
     season: params.season,
@@ -678,9 +818,12 @@ async function buildIdentityPack(params: {
     variationPack: params.variationPack,
     cameraPlan: params.cameraPlan
   });
+  const promptHash = hashPromptText(prompt);
+  logPipelineTrace(params.orderId, "IDENTITY_PROMPT_HASH", { hash: promptHash });
 
   let attempts = 0;
   const identityCostPerCall = estimateIdentityCostEur(identityProvider.name);
+  const identitySeed = params.visualCoherence.seed_base;
   let identityResult: Awaited<ReturnType<typeof identityProvider.generate>>;
   try {
     identityResult = await withRetry(
@@ -693,12 +836,19 @@ async function buildIdentityPack(params: {
           "identity_pack"
         );
         logPipelineTrace(params.orderId, "REPLICATE_IDENTITY_CALL");
+        logPipelineTrace(params.orderId, "IMAGE_SEED_USED", {
+          spread: params.sourcePage.pageNumber,
+          kind: "identity",
+          provider: identityProvider.name,
+          seed: identitySeed
+        });
         return identityProvider.generate({
           prompt,
           width: 1024,
           height: 1024,
           pageIndex: Math.max(0, params.sourcePage.pageNumber - 1),
           orderId: params.orderId,
+          seed: identitySeed,
           referenceStrength: env.IMAGE_REFERENCE_STRENGTH,
           references: {
             childFaceUrls: params.childPhotoUrls,
@@ -750,7 +900,9 @@ async function buildIdentityPack(params: {
     createdAt,
     provider: "replicate",
     reused: false,
-    callsIncrement: 1
+    callsIncrement: 1,
+    heroStyleAnchorPrompt: prompt,
+    heroStyleAnchorHash: promptHash
   };
 }
 
@@ -769,6 +921,10 @@ export async function generateImagesForOrder(params: {
   const pipelineStartedAtMs = Date.now();
   const allowExplicitFallback = normalizeBooleanEnv(process.env.IMAGE_PIPELINE_V2_ALLOW_FALLBACK) === true;
   const pages = normalizePages(params.storyJSON).slice(0, STORY_IMAGE_PAGES_TOTAL);
+  const visualCoherence = resolveStoryVisualCoherence({
+    orderId: params.orderId,
+    story: params.storyJSON
+  });
   const expectedSpreads = pages.length;
   const totalPages = extractStoryTotals(params.storyJSON, pages.length);
   if (!pages.length) {
@@ -970,6 +1126,7 @@ export async function generateImagesForOrder(params: {
   const identityPackResult = await buildIdentityPack({
     orderId: params.orderId,
     sourcePage: targets[0] ?? pages[0],
+    visualCoherence,
     styleToken: params.styleToken,
     universe: params.universe,
     season: params.season,
@@ -990,7 +1147,13 @@ export async function generateImagesForOrder(params: {
         status: "done" as const,
         provider: "replicate" as const,
         refs: identityPackResult.refs,
-        createdAt: identityPackResult.createdAt
+        createdAt: identityPackResult.createdAt,
+        ...(identityPackResult.heroStyleAnchorPrompt
+          ? { hero_style_anchor_prompt: identityPackResult.heroStyleAnchorPrompt }
+          : {}),
+        ...(identityPackResult.heroStyleAnchorHash
+          ? { hero_style_anchor_hash: identityPackResult.heroStyleAnchorHash }
+          : {})
       }
     : { status: "disabled" as const, provider: "disabled" as const, refs: [], createdAt: null };
 
@@ -1027,12 +1190,26 @@ export async function generateImagesForOrder(params: {
         page,
         pageIndex,
         mode,
+        visualCoherence,
         styleToken: params.styleToken,
         universe: params.universe,
         season: params.season,
         childAvatarRef: params.childAvatarRef,
         variationPack,
         cameraPlan
+      });
+      logPipelineTrace(params.orderId, "IMAGE_PROMPT_SOURCE", {
+        spread: page.pageNumber,
+        source: page.imageDirectiveSource ?? "legacy_reconstruction"
+      });
+      logPipelineTrace(params.orderId, "IMAGE_PROMPT_FINAL", {
+        spread: page.pageNumber,
+        hash: hashPromptText(prompt),
+        providerKind: "scenery"
+      });
+      logPipelineTrace(params.orderId, "SCENERY_PROMPT_HASH", {
+        spread: page.pageNumber,
+        hash: hashPromptText(prompt)
       });
 
       const imageResult = await withRetry(
@@ -1041,10 +1218,18 @@ export async function generateImagesForOrder(params: {
           attempts += 1;
           estimatedCostEur.value += sceneryCostPerCall;
           assertBudgetGuard(estimatedCostEur.value, `scenery_page_${page.pageNumber}`);
+          const scenerySeed = visualCoherence.seed_base + page.pageNumber;
+          logPipelineTrace(params.orderId, "IMAGE_SEED_USED", {
+            spread: page.pageNumber,
+            kind: "scenery",
+            provider: sceneryProvider.name,
+            seed: scenerySeed
+          });
           return generateImage(prompt, {
             mode: "SCENERY",
             pageIndex,
             orderId: params.orderId,
+            seed: scenerySeed,
             references: identityReferences
           });
         },

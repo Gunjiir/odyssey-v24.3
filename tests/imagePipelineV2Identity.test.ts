@@ -11,6 +11,7 @@ describe("image pipeline v2 identity flow", () => {
     process.env.REPLICATE_API_TOKEN = "replicate-test-token";
     process.env.IMAGE_IDENTITY_REPLICATE_ENABLED = "true";
     process.env.IMAGE_PROVIDER = "mock";
+    process.env.SKIP_IMAGE_GENERATION = "false";
     delete process.env.IMAGE_PIPELINE_V2_ALLOW_FALLBACK;
   });
 
@@ -172,5 +173,57 @@ describe("image pipeline v2 identity flow", () => {
       provider: "openai_image",
       type: "scenery"
     });
+  });
+
+  it("logs IMAGE_SEED_USED plus prompt hashes for identity and all 12 scenery spreads", async () => {
+    const { identityGenerate, sceneryGenerate } = mockCommon();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { generateImagesForOrder } = await import("../src/services/imagePipeline.js");
+
+    await generateImagesForOrder({
+      orderId: "order-v2-seeds",
+      storyJSON: {
+        pages: Array.from({ length: 12 }, (_, index) => ({ pageNumber: index + 1, beat_tag: "explore" }))
+      },
+      styleToken: "STYLE",
+      universe: "FOREST",
+      childAvatarRef: "hero",
+      childPhotoUrls: ["https://assets.example/child.jpg"]
+    });
+
+    expect(identityGenerate).toHaveBeenCalledTimes(1);
+    expect(sceneryGenerate).toHaveBeenCalledTimes(12);
+    const seedEvents = logSpy.mock.calls
+      .map((call) => call[0])
+      .filter((value): value is string => typeof value === "string")
+      .map((value) => {
+        try {
+          return JSON.parse(value) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .filter((value): value is Record<string, unknown> => Boolean(value))
+      .filter((value) => value.event === "IMAGE_SEED_USED");
+    const promptHashEvents = logSpy.mock.calls
+      .map((call) => call[0])
+      .filter((value): value is string => typeof value === "string")
+      .map((value) => {
+        try {
+          return JSON.parse(value) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .filter((value): value is Record<string, unknown> => Boolean(value))
+      .filter(
+        (value) => value.event === "IDENTITY_PROMPT_HASH" || value.event === "SCENERY_PROMPT_HASH"
+      );
+
+    expect(seedEvents.filter((entry) => entry.kind === "identity")).toHaveLength(1);
+    expect(seedEvents.filter((entry) => entry.kind === "scenery")).toHaveLength(12);
+    expect(promptHashEvents.filter((entry) => entry.event === "IDENTITY_PROMPT_HASH")).toHaveLength(1);
+    expect(promptHashEvents.filter((entry) => entry.event === "SCENERY_PROMPT_HASH")).toHaveLength(12);
+    logSpy.mockRestore();
   });
 });

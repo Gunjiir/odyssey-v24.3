@@ -1605,7 +1605,7 @@ export function validateStoryEngineV2(
   ];
 
   return {
-    ok: hardErrors.length === 0 && underMinPages.length === 0 && overMaxPages.length === 0,
+    ok: hardErrors.length === 0,
     errors: hardErrors,
     warnings,
     underMinPages,

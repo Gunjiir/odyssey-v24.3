@@ -62,6 +62,20 @@ export class OpenAIImageProvider implements ImageProvider {
     }
     const width = params.width ?? 1024;
     const height = params.height ?? 1024;
+    if (params.seed !== undefined) {
+      const spreadRaw =
+        params.meta && typeof params.meta === "object" ? (params.meta as Record<string, unknown>).pageIndex : undefined;
+      const spread =
+        typeof spreadRaw === "number" && Number.isFinite(spreadRaw) ? Math.max(1, Math.trunc(spreadRaw) + 1) : undefined;
+      console.warn(
+        JSON.stringify({
+          event: "IMAGE_SEED_UNSUPPORTED",
+          provider: "openai",
+          model: this.model,
+          ...(typeof spread === "number" ? { spread } : {})
+        })
+      );
+    }
     const sanitized = sanitizeOpenAIImagePrompt(params.prompt);
     if (sanitized.replacements.length) {
       console.warn(

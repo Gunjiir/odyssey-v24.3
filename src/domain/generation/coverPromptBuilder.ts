@@ -9,8 +9,11 @@ const COVER_FRONT_BLOCK = [
   "Dedicated front cover illustration only.",
   "Full bleed illustration.",
   "Strong central composition.",
-  "Clear space in the top third for title placement (no text rendered).",
-  "Child visible, medium shot preferred.",
+  "Reserve only a clear title band in the upper third (no text rendered), while keeping the illustration readable behind it.",
+  "The child hero must be unmistakably visible on the front cover, not hidden by scenery or atmosphere.",
+  "Prefer a medium shot or medium-close shot with the hero occupying a clear focal area.",
+  "Show at least one relational cue from the story world: companion, comfort object, pet, or guiding symbol near the hero.",
+  "Avoid empty scenic front covers or covers where the hero becomes a tiny background figure.",
   "Emotional turning point mood aligned with the narrative arc.",
   "NO TEXT, NO LETTERS, NO WATERMARK."
 ].join(" ");

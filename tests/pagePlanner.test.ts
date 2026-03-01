@@ -27,7 +27,7 @@ const baseCtx: GenerationContext = {
   TOTAL_PAGES: 20
 };
 
-function buildStory(totalPages: number, beatTags?: string[]): StoryJson {
+function buildStory(totalPages: number, beatTags?: string[], withDirectives = false): StoryJson {
   const pages = Array.from({ length: totalPages }, (_, index) => ({
     page: index + 1,
     text: `Page ${index + 1} text about a calm scene`,
@@ -65,6 +65,26 @@ function buildStory(totalPages: number, beatTags?: string[]): StoryJson {
     final_badge: "badge",
     closing_mantra: "calm",
     page_summaries,
+    ...(withDirectives
+      ? {
+          image_directives: Array.from({ length: totalPages }, (_, index) => ({
+            spread: index + 1,
+            subject: index === 0 ? "Noa and Luna" : "Noa",
+            setting: `Forest spread ${index + 1} with readable landmarks`,
+            visible_action: `Noa performs a concrete action on spread ${index + 1}`,
+            visible_emotion: "steady shoulders, attentive eyes, controlled breath",
+            required_props: ["Noa"],
+            continuity: {
+              hero_markers: "blue aura accents, star motif",
+              recurring_object: "trail marker"
+            },
+            composition: "medium-wide travel framing with readable landmarks",
+            lighting: "cool filtered canopy light with soft highlights",
+            palette_words: ["moss", "teal", "blue"],
+            avoid: ["castle", "church", "spaceship", "skyscraper", "office tower"]
+          }))
+        }
+      : {}),
     safety: {
       content_filter_strict: true,
       hallucination_guard: true,
@@ -225,5 +245,21 @@ describe("planPagesFromStory", () => {
     expect(plans[1].fearManifestation).toBeNull();
     expect(plans[2].fearManifestation).toBeNull();
   });
-});
 
+  it("uses canonical image directives when present", () => {
+    const story = buildStory(12, undefined, true);
+    const plans = planPagesFromStory(story as any, baseCtx);
+
+    expect(plans[0].imageDirectiveSource).toBe("directive");
+    expect(plans[0].actionChildMain).toContain("spread 1");
+    expect(plans[0].imageDirective?.subject).toBe("Noa and Luna");
+  });
+
+  it("keeps legacy reconstruction when directives are absent", () => {
+    const story = buildStory(12);
+    const plans = planPagesFromStory(story as any, baseCtx);
+
+    expect(plans[0].imageDirectiveSource).toBe("legacy_reconstruction");
+    expect(plans[0].actionChildMain).toBe("Child explores the safe surroundings");
+  });
+});

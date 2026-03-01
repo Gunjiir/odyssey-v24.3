@@ -173,6 +173,7 @@ const envSchema = z
       z.number().min(0).max(1).default(0.7)
     ),
     IMAGE_PIPELINE_V2: boolFromEnv,
+    IMAGE_DIRECTIVES_REQUIRED: boolFromEnv,
     IMAGE_IDENTITY_PAGE_IDS: z.string().optional(),
     IMAGE_WORKER_CONCURRENCY: numFromEnv(1),
     IMAGE_RATE_LIMIT_MAX: numFromEnv(2),

@@ -52,4 +52,10 @@ describe("cover prompt", () => {
     const back = buildCoverPromptLockedV1({ input: baseInput, cover: "back" });
     expect(back.prompt.toLowerCase()).toContain("no text");
   });
+
+  it("forces a visible hero focal point on the front cover", () => {
+    const front = buildCoverPromptLockedV1({ input: baseInput, cover: "front" });
+    expect(front.prompt).toContain("must be unmistakably visible on the front cover");
+    expect(front.prompt).toContain("Avoid empty scenic front covers");
+  });
 });

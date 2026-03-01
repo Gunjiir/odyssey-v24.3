@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import type { GenerationInputV1 } from "../generation/generationInput.js";
+import type { CanonicalImageDirective } from "../generation/imageDirectives.js";
 import type { StoryOutput } from "../generation/storyOutput.schema.js";
+import {
+  buildVisualCoherence,
+  ensurePromptCoherence,
+  type VisualCoherence
+} from "../generation/visualCoherence.js";
 import { getStrictOutline24 } from "../generation/storyEngineV2.js";
 import { generateCentralSymbol, type SymbolUsage } from "../story/centralSymbol.js";
 
@@ -1423,6 +1429,45 @@ function narrativeCueSentence(params: {
   return `Narrative cue for this page: ${parts.join(" | ")}. Keep the illustration faithful to this moment.`;
 }
 
+function canonicalDirectiveCueSentence(directive: CanonicalImageDirective): string {
+  const subject = compactNarrativeCue(directive.subject, 120);
+  const setting = compactNarrativeCue(directive.setting, 140);
+  const action = compactNarrativeCue(directive.visible_action, 140);
+  const emotion = compactNarrativeCue(directive.visible_emotion, 100);
+  return `Canonical spread directive: setting ${setting}; subject ${subject}; action ${action}; visible emotion ${emotion}.`;
+}
+
+function canonicalDirectivePropsSentence(directive: CanonicalImageDirective): string {
+  if (!directive.required_props.length) return "No extra must-include prop beyond story continuity.";
+  return `Must include these visible props: ${directive.required_props.join(", ")}.`;
+}
+
+function canonicalDirectiveStyleSentence(directive: CanonicalImageDirective): string {
+  const continuity = [
+    toSafeString(directive.continuity.hero_markers),
+    toSafeString(directive.continuity.recurring_object)
+      ? `Recurring object: ${directive.continuity.recurring_object}.`
+      : ""
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return [
+    `Composition constraint: ${directive.composition}.`,
+    `Lighting constraint: ${directive.lighting}.`,
+    directive.palette_words.length
+      ? `Palette words: ${directive.palette_words.join(", ")}.`
+      : "",
+    continuity ? `Continuity lock: ${continuity}` : ""
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function canonicalDirectiveAvoidSentence(directive: CanonicalImageDirective): string {
+  if (!directive.avoid.length) return "";
+  return `Avoid universe drift tokens and mismatched motifs: ${directive.avoid.join(", ")}.`;
+}
+
 function companionPresenceSentence(params: {
   companionName?: string | null;
   comfortObjectName?: string | null;
@@ -1478,6 +1523,8 @@ export function buildSceneryPrompt(params: {
   mode: "IDENTITY" | "SCENERY";
   identitySpec: CharacterIdentitySpec;
   directive: SpreadSceneryDirective;
+  imageDirective?: CanonicalImageDirective | null;
+  visualCoherence?: VisualCoherence | null;
   universeProfile: UniverseVisualProfile;
   childName?: string | null;
   storyText?: string | null;
@@ -1509,11 +1556,22 @@ export function buildSceneryPrompt(params: {
   const symbolLine = symbolSentence(params.directive);
   const totemLine = totemSentence(params.directive);
   const parentCameoLine = parentCameoSentence(params.directive);
-  const cueLine = narrativeCueSentence({
-    storyText: params.storyText,
-    sceneDescription: params.sceneDescription,
-    actionHint: params.actionHint
-  });
+  const cueLine = params.imageDirective
+    ? canonicalDirectiveCueSentence(params.imageDirective)
+    : narrativeCueSentence({
+        storyText: params.storyText,
+        sceneDescription: params.sceneDescription,
+        actionHint: params.actionHint
+      });
+  const directivePropsLine = params.imageDirective
+    ? canonicalDirectivePropsSentence(params.imageDirective)
+    : "";
+  const directiveStyleLine = params.imageDirective
+    ? canonicalDirectiveStyleSentence(params.imageDirective)
+    : "";
+  const directiveAvoidLine = params.imageDirective
+    ? canonicalDirectiveAvoidSentence(params.imageDirective)
+    : "";
   const companionLine = companionPresenceSentence({
     companionName: params.companionName,
     comfortObjectName: params.comfortObjectName,
@@ -1521,9 +1579,35 @@ export function buildSceneryPrompt(params: {
     parentName: params.parentName,
     includeCompanion: params.includeCompanion
   });
+  const visualCoherence =
+    params.visualCoherence ??
+    buildVisualCoherence({
+      orderId: childName,
+      ageMode: params.mode === "IDENTITY" ? "ACTION" : "COCON",
+      universeCategory: "FOREST",
+      narrativeArchetype: "tiny_explorer",
+      heroName: childName,
+      heroAuraColor: params.imageDirective?.continuity.hero_markers ?? params.identitySpec.styleLock.palette,
+      heroMagicSymbol: params.imageDirective?.continuity.recurring_object ?? params.directive.symbol.name,
+      story: {
+        age_mode: params.mode === "IDENTITY" ? "ACTION" : "COCON",
+        universe_category: "FOREST",
+        narrative_archetype: "tiny_explorer",
+        hero: {
+          name: childName,
+          aura_color: params.identitySpec.styleLock.palette,
+          magic_symbol: params.directive.symbol.name
+        },
+        image_directives: params.imageDirective ? [params.imageDirective] : []
+      }
+    });
+  const providerSeed =
+    params.mode === "IDENTITY"
+      ? visualCoherence.seed_base
+      : visualCoherence.seed_base + params.directive.spreadIndex;
 
   if (isReplicateProvider(params.provider)) {
-    const replicatePrompt = enforceNoRawEnums(
+    const replicatePromptBody = enforceNoRawEnums(
       [
         "full-page children's book illustration",
         "painterly, non-photoreal",
@@ -1538,25 +1622,40 @@ export function buildSceneryPrompt(params: {
         colorBalanceLine,
         `emotion ${params.directive.emotion}`,
         cueLine,
+        directivePropsLine,
+        directiveStyleLine,
         companionLine,
         symbolLine,
         totemLine,
         parentCameoLine,
+        directiveAvoidLine,
         "no text"
       ].join(", ")
     );
+    const replicatePrompt = ensurePromptCoherence({
+      promptBody: replicatePromptBody,
+      visualCoherence,
+      beatTag: params.directive.beat,
+      requireHeroConsistency: params.mode !== "IDENTITY",
+      requireDirective: params.mode !== "IDENTITY" && Boolean(params.imageDirective)
+    });
     return {
       prompt: replicatePrompt,
       negativePrompt:
-        "text, letters, watermark, logo, photorealistic, extra fingers, distorted face, gore, orange cast, amber wash, sepia filter, monochrome warm tint",
+        [
+          "text, letters, watermark, logo, photorealistic, extra fingers, distorted face, gore, orange cast, amber wash, sepia filter, monochrome warm tint",
+          params.imageDirective?.avoid.join(", ")
+        ]
+          .filter(Boolean)
+          .join(", "),
       params: {
-        seed: (params.identitySpec.provider.replicateSeed ?? 101) + params.directive.spreadIndex,
+        seed: providerSeed,
         guidanceScale: params.identitySpec.provider.replicateGuidance ?? 4.8
       }
     };
   }
 
-  const openAiPrompt = enforceNoRawEnums(
+  const openAiPromptBody = enforceNoRawEnums(
     [
       "Full-page illustration for a premium children's storybook.",
       sceneCore,
@@ -1565,19 +1664,29 @@ export function buildSceneryPrompt(params: {
       `Primary intent: ${modeLine}.`,
       universeAccentLine,
       cueLine,
+      directivePropsLine,
+      directiveStyleLine,
       companionLine,
       symbolLine,
       totemLine,
       parentCameoLine,
+      directiveAvoidLine,
       colorBalanceLine,
       "Epic but gentle atmosphere, luminous within shadow.",
       "No text, no letters, no logos, no watermark, no photorealism."
     ].join(" ")
   );
+  const openAiPrompt = ensurePromptCoherence({
+    promptBody: openAiPromptBody,
+    visualCoherence,
+    beatTag: params.directive.beat,
+    requireHeroConsistency: params.mode !== "IDENTITY",
+    requireDirective: params.mode !== "IDENTITY" && Boolean(params.imageDirective)
+  });
   return {
     prompt: openAiPrompt,
     params: {
-      seed: (params.identitySpec.provider.replicateSeed ?? 101) + params.directive.spreadIndex
+      seed: providerSeed
     }
   };
 }

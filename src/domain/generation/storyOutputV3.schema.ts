@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { imageDirectiveSchema } from "./imageDirectives.js";
+import { visualCoherenceSchema } from "./visualCoherence.js";
 
 export const beatTag = z.enum(["intro", "explore", "challenge", "bond", "climax", "resolution"]);
 export const tokenEnum = z.enum([
@@ -64,6 +66,8 @@ export const storyOutputV3Schema = z
     final_badge: z.string(),
     closing_mantra: z.string(),
     scene_summaries: z.array(storySceneSummarySchema),
+    image_directives: z.array(imageDirectiveSchema).length(12).optional(),
+    visual_coherence: visualCoherenceSchema.optional(),
     safety: z
       .object({
         content_filter_strict: z.boolean(),

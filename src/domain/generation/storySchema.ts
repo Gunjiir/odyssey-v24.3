@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { imageDirectiveSchema } from "./imageDirectives.js";
+import { visualCoherenceSchema } from "./visualCoherence.js";
 
 export const storySchema = z
   .object({
@@ -69,6 +71,8 @@ export const storySchema = z
           .strict()
       )
       .length(12),
+    image_directives: z.array(imageDirectiveSchema).length(12).optional(),
+    visual_coherence: visualCoherenceSchema.optional(),
     safety: z
       .object({
         content_filter_strict: z.boolean(),

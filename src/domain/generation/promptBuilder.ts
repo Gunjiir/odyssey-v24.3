@@ -104,6 +104,24 @@ export function buildLockedPromptV1(
       "must_include": ["HERO", "..."]
     }
   ],
+  "image_directives": [
+    {
+      "spread": number,
+      "subject": "string",
+      "setting": "string",
+      "visible_action": "string",
+      "visible_emotion": "string",
+      "required_props": ["string"],
+      "continuity": {
+        "hero_markers": "string",
+        "recurring_object": "string"
+      },
+      "composition": "string",
+      "lighting": "string",
+      "palette_words": ["string", "string", "string"],
+      "avoid": ["string", "string", "string", "string", "string"]
+    }
+  ],
   "safety": {
     "content_filter_strict": boolean,
     "hallucination_guard": boolean,

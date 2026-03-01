@@ -31,6 +31,8 @@ describe("cover wrap spec", () => {
       backTagline: "Une lumiere discrete garde le cap.",
       siteUrl: "www.odyssey.example",
       qrImageDataUrl: "data:image/png;base64,AA==",
+      frontImageUrl: "https://assets.example/front.png",
+      backImageUrl: "https://assets.example/back.png",
       accentColor: "#2E5D44",
       spineColor: "#EFE6D4",
       copyrightLine: "(c) ODYSSEY 2026"
@@ -42,5 +44,8 @@ describe("cover wrap spec", () => {
     expect(html).toContain('class="subtitle-name"');
     expect(html).toContain("Synopsis");
     expect(html).toContain("Scannez pour retrouver votre bibliotheque.");
+    expect(html).toContain('class="front-image" src="https://assets.example/front.png"');
+    expect(html).toContain('class="back-image" src="https://assets.example/back.png"');
+    expect(html.indexOf('class="panel front')).toBeLessThan(html.indexOf('class="panel back'));
   });
 });

@@ -45,6 +45,7 @@ const { generateImagesForOrder } = await import("../src/services/imagePipeline.j
 describe("imagePipeline", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.SKIP_IMAGE_GENERATION = "false";
     delete process.env.IMAGE_PIPELINE_V2_ALLOW_FALLBACK;
   });
 

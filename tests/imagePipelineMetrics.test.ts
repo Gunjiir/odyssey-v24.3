@@ -47,6 +47,7 @@ describe("image pipeline metrics", () => {
     incCounter.mockClear();
     observeTimer.mockClear();
     vi.resetModules();
+    process.env.SKIP_IMAGE_GENERATION = "false";
     delete process.env.IMAGE_PIPELINE_V2_ALLOW_FALLBACK;
   });
 

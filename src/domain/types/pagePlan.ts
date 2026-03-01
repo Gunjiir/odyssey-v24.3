@@ -1,3 +1,8 @@
+import type {
+  CanonicalImageDirective,
+  ImagePromptSource
+} from "../generation/imageDirectives.js";
+
 export type PageCamera = "WIDE_SHOT" | "FULL_BODY" | "MEDIUM_SHOT" | "CLOSE_UP";
 
 export type LightMood =
@@ -17,4 +22,6 @@ export interface PagePlan {
   includeCompanion: boolean;
   includeTool: boolean;
   passionElements?: string[];
+  imageDirective?: CanonicalImageDirective;
+  imageDirectiveSource?: ImagePromptSource;
 }

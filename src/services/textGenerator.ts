@@ -90,10 +90,13 @@ function isHardFailureWithoutFallback(err: unknown): boolean {
     code === "INTERNAL_SHAPE_ERROR" ||
     code === "STORY_ENGINE_V2_INVALID" ||
     code === "STORY_ENGINE_V2_RETRY_BUDGET" ||
+    code === "FINAL_STORY_STORAGE_INVALID" ||
     code === "FAILED_QUALITY" ||
     message.includes("INTERNAL_SHAPE_ERROR") ||
     message.includes("STORY_ENGINE_V2_INVALID") ||
     message.includes("STORY_ENGINE_V2_RETRY_BUDGET") ||
+    message.includes("FINAL_STORY_STORAGE_INVALID") ||
+    message.includes("words outside hard window") ||
     message === "FAILED_QUALITY"
   );
 }

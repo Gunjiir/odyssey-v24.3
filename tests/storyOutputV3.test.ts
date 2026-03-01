@@ -7,6 +7,8 @@ import {
   joinSceneBlocks,
   storyOutputV3Schema
 } from "../src/domain/generation/storyOutput.schema.js";
+import { validateImageDirectives } from "../src/domain/generation/imageDirectives.js";
+import { buildVisualCoherence } from "../src/domain/generation/visualCoherence.js";
 
 function denseBlock(spread: number, block: number): string {
   return `Sur le sentier ${spread}-${block}, Lina observe la lueur entre les feuilles et touche la pierre tiede. Elle ajuste son souffle, choisit un geste simple, puis avance avec une attention plus nette vers la suite.`;
@@ -81,6 +83,35 @@ function buildValidStoryV3() {
       short_summary: `Scene ${scene.spread}`,
       must_include: scene.spread === 12 ? (["HERO", "FINAL_BADGE"] as const) : (["HERO"] as const)
     })),
+    image_directives: scenes.map((scene) => ({
+      spread: scene.spread,
+      subject: scene.spread === 8 ? "Lina and Orel" : "Lina",
+      setting: `Forest spread ${scene.spread} with moss, roots, and a clear path`,
+      visible_action: `Lina advances through spread ${scene.spread} with a readable physical action`,
+      visible_emotion: "steady shoulders, attentive eyes, measured breath",
+      required_props: scene.spread === 12 ? ["Lina", "brave_heart"] : ["Lina"],
+      continuity: {
+        hero_markers: "blue aura accents, spiral_star motif",
+        recurring_object: "lantern-like trail marker"
+      },
+      composition: "medium-wide travel framing with readable landmarks",
+      lighting: "cool filtered canopy light with soft highlights",
+      palette_words: ["moss", "teal", "blue", "silver"],
+      avoid: ["castle", "church", "spaceship", "skyscraper", "office tower"]
+    })),
+    visual_coherence: buildVisualCoherence({
+      orderId: "story-v3-test",
+      story: {
+        age_mode: "COCON",
+        universe_category: "FOREST",
+        narrative_archetype: "tiny_explorer",
+        hero: {
+          name: "Lina",
+          aura_color: "blue",
+          magic_symbol: "spiral_star"
+        }
+      }
+    }),
     safety: {
       content_filter_strict: true,
       hallucination_guard: true,
@@ -110,6 +141,28 @@ describe("story output v3", () => {
     expect(parsed.pages).toHaveLength(12);
     expect(parsed.scenes[0].blocks.length).toBeGreaterThanOrEqual(4);
     expect(joinSceneBlocks(parsed.scenes[5].blocks)).toContain("Lina");
+    expect(parsed.image_directives).toHaveLength(12);
+    expect(parsed.visual_coherence?.aspect_ratio).toBe("A4_FULLBLEED");
+  });
+
+  it("validates image_directives with unique spreads 1..12", () => {
+    const story = buildValidStoryV3();
+    const validation = validateImageDirectives(story);
+
+    expect(validation.ok).toBe(true);
+    expect(validation.directives[0].spread).toBe(1);
+    expect(validation.directives[11].spread).toBe(12);
+  });
+
+  it("rejects invalid image_directives shape", () => {
+    const story = buildValidStoryV3();
+    story.image_directives[0] = {
+      ...story.image_directives[0],
+      palette_words: ["moss", "teal"],
+      avoid: ["castle", "church"]
+    };
+
+    expect(() => storyOutputV3Schema.parse(story)).toThrow();
   });
 
   it("adapts legacy 24 pages into 12 scenes", () => {

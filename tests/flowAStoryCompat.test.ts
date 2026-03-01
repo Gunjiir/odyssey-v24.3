@@ -423,6 +423,118 @@ describe("flowA story compat", () => {
     expect(parsed.scene_summaries?.[0]?.spread).toBe(10);
   });
 
+  it("salvages a truncated repair patch payload by closing the json deterministically", () => {
+    const patchRaw = JSON.stringify({
+      scenes: [
+        {
+          spread: 10,
+          beat_tag: "climax",
+          blocks: [denseBlock(10, 1), denseBlock(10, 2), denseBlock(10, 3)],
+          secondary_echo: null
+        }
+      ],
+      scene_summaries: [
+        {
+          spread: 10,
+          beat_tag: "climax",
+          short_summary: "Spread 10 repare",
+          must_include: ["HERO"]
+        }
+      ]
+    });
+
+    const parsed = parseRepairPatchPayload(patchRaw.slice(0, -2), [10]);
+
+    expect(parsed.scenes).toHaveLength(1);
+    expect(parsed.scenes[0]?.spread).toBe(10);
+    expect(parsed.scene_summaries?.[0]?.short_summary).toBe("Spread 10 repare");
+  });
+
+  it("salvages a repair patch payload with unquoted keys and trailing commas", () => {
+    const malformedPatchRaw = `{
+      scenes: [
+        {
+          spread: 10,
+          beat_tag: "climax",
+          blocks: ["${denseBlock(10, 1)}", "${denseBlock(10, 2)}", "${denseBlock(10, 3)}",],
+          secondary_echo: null,
+        },
+      ],
+      scene_summaries: [
+        {
+          spread: 10,
+          beat_tag: "climax",
+          short_summary: "Spread 10 repare",
+          must_include: ["HERO"],
+        },
+      ],
+    }`;
+
+    const parsed = parseRepairPatchPayload(malformedPatchRaw, [10]);
+
+    expect(parsed.scenes).toHaveLength(1);
+    expect(parsed.scenes[0]?.spread).toBe(10);
+    expect(parsed.scene_summaries?.[0]?.short_summary).toBe("Spread 10 repare");
+  });
+
+  it("salvages a truncated full story payload when only closing delimiters are missing", () => {
+    const truncated = JSON.stringify(buildV3Story()).slice(0, -3);
+
+    const parsed = parseLlmJsonPayload(truncated, {
+      input: buildInput(),
+      expectedStart: 1,
+      expectedEnd: 12,
+      requireCompleteRange: true
+    }) as ReturnType<typeof buildV3Story>;
+
+    expect(parsed.type).toBe("STORY_JSON_V3");
+    expect(parsed.title).toBe("Sous l'horizon calme");
+    expect(parsed.scenes).toHaveLength(12);
+  });
+
+  it("salvages a balanced story payload with unquoted keys", () => {
+    const malformedStory = `{
+      type: "STORY_JSON_V3",
+      title: "Sous l'horizon calme",
+      age_mode: "COCON",
+      universe_category: "OCEAN",
+      narrative_archetype: "tiny_explorer",
+      hero: {
+        name: "Alessandro",
+        age: 5,
+        gender: "M",
+        avatar_description: "hero",
+        aura_color: "blue",
+        magic_symbol: "spiral_star"
+      },
+      book: {
+        total_spreads: 12,
+        physical_pages: 24,
+        pegi_level: 3
+      },
+      scenes: ${JSON.stringify(buildV3Story().scenes)},
+      climax_spreads: [10, 11],
+      final_badge: "brave_heart",
+      closing_mantra: "Un pas, puis un autre.",
+      scene_summaries: ${JSON.stringify(buildV3Story().scene_summaries)},
+      safety: {
+        content_filter_strict: true,
+        hallucination_guard: true,
+        notes: "ok"
+      }
+    }`;
+
+    const parsed = parseLlmJsonPayload(malformedStory, {
+      input: buildInput(),
+      expectedStart: 1,
+      expectedEnd: 12,
+      requireCompleteRange: true
+    }) as ReturnType<typeof buildV3Story>;
+
+    expect(parsed.type).toBe("STORY_JSON_V3");
+    expect(parsed.scenes).toHaveLength(12);
+  });
+
   it("extracts targeted spreads from a full-story repair response", () => {
     const fullStoryRaw = JSON.stringify(buildV3Story());
     const parsed = parseRepairPatchPayload(fullStoryRaw, [10, 12]);

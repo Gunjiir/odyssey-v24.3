@@ -135,6 +135,11 @@ import { selectVariationPackForOrder, storeStoryFingerprint } from "../../servic
 import { runNarrativeQaLoop } from "../../domain/story/qa/loop.js";
 import { validateStoryEngineV2 } from "../../domain/generation/storyEngineV2.js";
 import {
+  createImageDirectiveContextFromInput,
+  getSpreadDirective
+} from "../../domain/generation/imageDirectives.js";
+import { resolveStoryVisualCoherence } from "../../domain/generation/visualCoherence.js";
+import {
   buildSceneryPrompt,
   buildSpreadSceneryDirectives,
   getUniverseVisualProfile,
@@ -2276,6 +2281,17 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
       const spreadDirectiveByIndex = new Map(
         spreadDirectives.map((directive) => [directive.spreadIndex, directive])
       );
+      const canonicalDirectiveContext = createImageDirectiveContextFromInput(contractInput);
+      const visualCoherence = resolveStoryVisualCoherence({
+        orderId,
+        story,
+        ageMode: contractInput.aging.mode,
+        universeCategory: contractInput.narrative.universeCategory,
+        narrativeArchetype: contractInput.narrative.archetype,
+        heroName: contractInput.child.name,
+        heroAuraColor: contractInput.symbolism.auraColor,
+        heroMagicSymbol: contractInput.symbolism.magicSymbol
+      });
 
       const sceneryProvider = createSceneryProvider();
       providerUsage.scenery = sceneryProvider.name;
@@ -2355,6 +2371,11 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         if (!directive) {
           throw new Error("IMAGE_DIRECTIVE_MISSING");
         }
+        const canonicalDirective = getSpreadDirective({
+          story,
+          spreadIndex,
+          context: canonicalDirectiveContext
+        });
         const primaryProvider =
           mode === "IDENTITY" && identityProviderEnabled ? identityProvider : sceneryProvider;
         const fallbackProvider =
@@ -2370,6 +2391,8 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
           mode,
           identitySpec,
           directive,
+          imageDirective: canonicalDirective.directive,
+          visualCoherence,
           universeProfile,
           childName: contractInput.child.name,
           storyText,
@@ -2386,6 +2409,8 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
           mode,
           identitySpec,
           directive,
+          imageDirective: canonicalDirective.directive,
+          visualCoherence,
           universeProfile,
           childName: contractInput.child.name,
           storyText,
@@ -2400,12 +2425,35 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         const renderedPrompt = primaryPromptPackage.prompt;
         const renderedNegativePrompt =
           primaryPromptPackage.negativePrompt ?? DEFAULT_NEGATIVE_PROMPT;
+        logPipelineTrace(orderId, "IMAGE_PROMPT_SOURCE", {
+          spread: page.page,
+          source: canonicalDirective.source
+        });
+        logPipelineTrace(orderId, "IMAGE_PROMPT_FINAL", {
+          spread: page.page,
+          hash: hashPrompt(renderedPrompt),
+          providerKind: mode === "IDENTITY" ? "identity" : "scenery"
+        });
+        logPipelineTrace(
+          orderId,
+          mode === "IDENTITY" ? "IDENTITY_PROMPT_HASH" : "SCENERY_PROMPT_HASH",
+          {
+            spread: page.page,
+            hash: hashPrompt(renderedPrompt)
+          }
+        );
         const promptVersion =
           mode === "IDENTITY" ? IMAGE_IDENTITY_PROMPT_VERSION : IMAGE_SCENERY_PROMPT_VERSION;
         const seed =
           typeof primaryPromptPackage.params?.seed === "number"
             ? Math.trunc(primaryPromptPackage.params.seed)
             : hashSeed(`${orderId}:${page.page}`);
+        logPipelineTrace(orderId, "IMAGE_SEED_USED", {
+          spread: page.page,
+          kind: mode === "IDENTITY" ? "identity" : "scenery",
+          provider: primaryProvider.name,
+          seed
+        });
 
         await prisma.generationArtifact.upsert({
           where: {
@@ -3548,6 +3596,11 @@ async function processBookStage(ctx: StageContext): Promise<Record<string, unkno
         (qualityErr as any).code = "FAILED_QUALITY";
         throw qualityErr;
       }
+      if (!frontUrl || !backUrl) {
+        const qualityErr = new Error("FAILED_QUALITY: cover images missing for wrap render");
+        (qualityErr as any).code = "FAILED_QUALITY";
+        throw qualityErr;
+      }
       await assertProgressFresh({ orderId, stepName: "pdf", ttlMs: OPS_TIMEOUTS.STUCK_TTL_MS });
       const coverBuffer = await withOpsTimeout(
         withRetry(
@@ -4060,6 +4113,21 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
       if (!directive) {
         throw new Error("IMAGE_DIRECTIVE_MISSING");
       }
+      const canonicalDirective = getSpreadDirective({
+        story,
+        spreadIndex,
+        context: createImageDirectiveContextFromInput(input)
+      });
+      const visualCoherence = resolveStoryVisualCoherence({
+        orderId,
+        story,
+        ageMode: input.aging.mode,
+        universeCategory: input.narrative.universeCategory,
+        narrativeArchetype: input.narrative.archetype,
+        heroName: input.child.name,
+        heroAuraColor: input.symbolism.auraColor,
+        heroMagicSymbol: input.symbolism.magicSymbol
+      });
       const mode = getImageModeForPage(page.page - 1, input.book.totalPages);
       const identityProviderEnabled = isReplicateIdentityEnabled();
       const identityProvider = createIdentityProvider();
@@ -4079,6 +4147,8 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
         mode,
         identitySpec,
         directive,
+        imageDirective: canonicalDirective.directive,
+        visualCoherence,
         universeProfile,
         childName: input.child.name,
         storyText,
@@ -4095,6 +4165,8 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
         mode,
         identitySpec,
         directive,
+        imageDirective: canonicalDirective.directive,
+        visualCoherence,
         universeProfile,
         childName: input.child.name,
         storyText,
@@ -4109,6 +4181,23 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
       const renderedPrompt = primaryPromptPackage.prompt;
       const renderedNegativePrompt =
         primaryPromptPackage.negativePrompt ?? DEFAULT_NEGATIVE_PROMPT;
+      logPipelineTrace(orderId, "IMAGE_PROMPT_SOURCE", {
+        spread: page.page,
+        source: canonicalDirective.source
+      });
+      logPipelineTrace(orderId, "IMAGE_PROMPT_FINAL", {
+        spread: page.page,
+        hash: hashPrompt(renderedPrompt),
+        providerKind: mode === "IDENTITY" ? "identity" : "scenery"
+      });
+      logPipelineTrace(
+        orderId,
+        mode === "IDENTITY" ? "IDENTITY_PROMPT_HASH" : "SCENERY_PROMPT_HASH",
+        {
+          spread: page.page,
+          hash: hashPrompt(renderedPrompt)
+        }
+      );
       const promptVersion =
         mode === "IDENTITY" ? IMAGE_IDENTITY_PROMPT_VERSION : IMAGE_SCENERY_PROMPT_VERSION;
       const pageRefs = Object.keys(groupedRefs).length > 0 ? groupedRefs : undefined;
@@ -4116,6 +4205,12 @@ const processRegenJob = async (job: Job<RegenJobData>) => {
         typeof primaryPromptPackage.params?.seed === "number"
           ? Math.trunc(primaryPromptPackage.params.seed)
           : hashSeed(`${orderId}:${page.page}`);
+      logPipelineTrace(orderId, "IMAGE_SEED_USED", {
+        spread: page.page,
+        kind: mode === "IDENTITY" ? "identity" : "scenery",
+        provider: primaryProvider.name,
+        seed
+      });
       const buildInput = (
         prompt: string,
         promptPackage: {
